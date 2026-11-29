@@ -244,7 +244,7 @@ func collect(v reflect.Type, tag []string, path []string, skip bool, d map[strin
 						env = field.Name
 
 						for k, v := range d {
-							env = strings.Replace(env, k, v, -1)
+							env = strings.ReplaceAll(env, k, v)
 						}
 					}
 

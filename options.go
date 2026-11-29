@@ -20,6 +20,7 @@ type ConfigOptions struct {
 	Name       string
 	Paths      []string
 	Strict     bool
+	StrictFile bool
 	Index      index.Index
 	Flags      *flags.Flags
 	Extensions []Extension
@@ -164,4 +165,14 @@ func WithContext(val context.Context) Option {
 // WithName) that don't match a field, instead of ignoring them.
 var Strict Option = optionFunc(func(o *ConfigOptions) {
 	o.Strict = true
+})
+
+// StrictFile makes Load fail on keys in the config file that don't match a
+// field, instead of ignoring them. It also fails on YAML files with more than
+// one document, of which only the first is read. JSON files are matched by the json tags and
+// YAML files by the yaml tags. Types with their own UnmarshalJSON or
+// UnmarshalYAML method have to check their keys themselves. It doesn't affect
+// environment variables (see Strict).
+var StrictFile Option = optionFunc(func(o *ConfigOptions) {
+	o.StrictFile = true
 })

@@ -6,8 +6,10 @@
 package config
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	std_errors "errors"
 	"fmt"
 	"io"
 	"os"
@@ -117,6 +119,12 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 			return nil, o.File, err
 		}
 
+		if o.StrictFile {
+			if err := checkKnownFields[T](data, o.FileType); err != nil {
+				return nil, o.File, fmt.Errorf("config file %s: %w", o.File, err)
+			}
+		}
+
 		// set default values for struct pointer if set by config file
 		if len(optional) > 0 {
 			var changed []string
@@ -196,6 +204,54 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 	}
 
 	return cfg, o.File, nil
+}
+
+// checkKnownFields fails on keys in data that don't match a field of T, and on
+// YAML documents after the first one, which Load doesn't read. It decodes into
+// a throwaway value, so data must already have been unmarshalled successfully:
+// the JSON decoder doesn't check what follows the first value.
+func checkKnownFields[T any](data []byte, fileType FileType) error {
+	tmp := new(T)
+	if err := defaults.Set(tmp); err != nil {
+		return err
+	}
+
+	var err error
+
+	switch fileType {
+	case JSON:
+		d := json.NewDecoder(bytes.NewReader(data))
+		d.DisallowUnknownFields()
+		err = d.Decode(tmp)
+	case YAML:
+		d := yaml.NewDecoder(bytes.NewReader(data))
+		d.KnownFields(true)
+		if err = d.Decode(tmp); err == nil {
+			err = checkNoMoreDocuments(d)
+		}
+	}
+
+	// an empty YAML file has no keys
+	if std_errors.Is(err, io.EOF) {
+		return nil
+	}
+
+	return err
+}
+
+// checkNoMoreDocuments fails if a document with content is left in d. Empty
+// ones, such as after a trailing "---", are accepted.
+func checkNoMoreDocuments(d *yaml.Decoder) error {
+	for {
+		var doc any
+		if err := d.Decode(&doc); err != nil {
+			return err
+		}
+
+		if doc != nil {
+			return std_errors.New("only one YAML document is allowed")
+		}
+	}
 }
 
 // findConfigFile returns the config file from $CONFIG or the first matching
