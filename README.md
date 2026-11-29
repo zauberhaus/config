@@ -135,6 +135,19 @@ The current working directory isn't searched by default. Otherwise a config file
 
 Values from environment variables, flags and storage can be secrets, so they are replaced with `***` in error messages, e.g. `env MY_APP_PORT: strconv.ParseInt: parsing "***": invalid syntax`. The original error is still available with `errors.As` as `*errors.Error` from `github.com/zauberhaus/config/pkg/errors`.
 
+### Unknown keys
+
+Keys in a config file that don't match a field are ignored by default, so a misspelt setting silently keeps its default. With `config.StrictFile`, `Load` returns an error instead:
+
+```go
+cfg, file, err := config.Load[*Config](config.WithName("my-app"), config.StrictFile)
+```
+
+- JSON files are matched by the `json` tags and YAML files by the `yaml` tags. A field with a name such as `allow-clients` needs both tags to work in both formats.
+- A YAML file with more than one document is rejected, because only the first one is read. An empty document, such as after a trailing `---`, is accepted.
+- Types with their own `UnmarshalJSON` or `UnmarshalYAML` method have to check their keys themselves.
+- Environment variables are not affected. Use `config.Strict` to reject unknown ones.
+
 ## Configuration Precedence
 
 When multiple configuration sources are defined, `config` resolves values based on a strict order of precedence, from lowest to highest:

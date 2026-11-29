@@ -40,6 +40,8 @@ words:
   - stretchr
   - Synk
   - testhost
+  - unmarshal
+  - unmarshalled
   - unpushed
   - verylongname
   - Zauberhaus
