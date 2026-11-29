@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0](https://github.com/zauberhaus/config/compare/v1.5.1...v1.6.0) (2026-11-29)
+
+
+### Features
+
+* add StrictFile option ([e0a0e2e](https://github.com/zauberhaus/config/commit/e0a0e2e528e9e1dd71486dec12161838594fc52e))
+
 ## [1.5.1](https://github.com/zauberhaus/config/compare/v1.5.0...v1.5.1) (2026-11-16)
 
 
