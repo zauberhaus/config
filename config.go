@@ -44,6 +44,37 @@ var (
 	}
 )
 
+// DefaultConfigFile returns the config file Load would read with the same
+// options, without reading it: the WithFile path, else $CONFIG, else the first
+// match in the search directories. It returns "" if the search finds nothing.
+// A file named by WithFile or $CONFIG is returned even if it doesn't exist.
+func DefaultConfigFile(options ...Option) (string, error) {
+	o := &ConfigOptions{}
+	for _, opt := range options {
+		opt.Set(o)
+	}
+
+	if _, err := resolveConfigFile(o); err != nil {
+		return "", err
+	}
+
+	return o.File, nil
+}
+
+// ConfigPaths returns the directories Load searches for a config file with the
+// same options, as absolute paths in search order: the WithPaths directories,
+// the working directory with WithWorkingDir, and the home directory. They are
+// listed whether they exist or not. Load doesn't search them if the file is
+// given with WithFile or $CONFIG (see DefaultConfigFile).
+func ConfigPaths(options ...Option) ([]string, error) {
+	o := &ConfigOptions{}
+	for _, opt := range options {
+		opt.Set(o)
+	}
+
+	return searchPaths(o)
+}
+
 func Load[P ~*T, T any](options ...Option) (P, string, error) {
 	o := &ConfigOptions{}
 	for _, opt := range options {
@@ -54,31 +85,15 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 		o.ctx = context.Background()
 	}
 
-	// searched is true if the file was found by searching a directory; it is
-	// then read without following symlinks out of that directory.
-	searched := false
-
-	if o.File == "" {
-		f, ft, s, err := findConfigFile(o)
-		if err != nil {
-			return nil, "", err
-		}
-
-		o.File = f
-		o.FileType = ft
-		searched = s
-	} else {
-		if hasParentRef(o.File) {
-			return nil, "", fmt.Errorf("path traversal attempt: '%s'", o.File)
-		}
-
-		o.FileType = GetFileType(o.File, extensions...)
+	searched, err := resolveConfigFile(o)
+	if err != nil {
+		return nil, "", err
 	}
 
 	np := *new(T)
 	cfg := &np
 
-	err := defaults.Set(cfg)
+	err = defaults.Set(cfg)
 	if err != nil {
 		return nil, "", err
 	}
@@ -254,6 +269,31 @@ func checkNoMoreDocuments(d *yaml.Decoder) error {
 	}
 }
 
+// resolveConfigFile sets o.File and o.FileType. searched is true if the file
+// was found by searching a directory; it is then read without following
+// symlinks out of that directory.
+func resolveConfigFile(o *ConfigOptions) (searched bool, err error) {
+	if o.File != "" {
+		if hasParentRef(o.File) {
+			return false, fmt.Errorf("path traversal attempt: '%s'", o.File)
+		}
+
+		o.FileType = GetFileType(o.File, extensions...)
+
+		return false, nil
+	}
+
+	f, ft, searched, err := findConfigFile(o)
+	if err != nil {
+		return false, err
+	}
+
+	o.File = f
+	o.FileType = ft
+
+	return searched, nil
+}
+
 // findConfigFile returns the config file from $CONFIG or the first matching
 // file in the search directories, and whether it was found by searching.
 func findConfigFile(o *ConfigOptions) (string, FileType, bool, error) {
@@ -285,35 +325,12 @@ func findConfigFile(o *ConfigOptions) (string, FileType, bool, error) {
 		return name, ft, false, nil
 	}
 
-	paths := slices.Clone(o.Paths)
-
-	// The working directory is opt-in: a config file in an untrusted directory
-	// would otherwise silently change the settings of every tool run there.
-	if o.WorkingDir {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return "", UnknownFileType, false, fmt.Errorf("get current index failed: %v", err)
-		}
-
-		paths = append(paths, cwd)
-	}
-
-	// Find home index.
-	home, err := os.UserHomeDir()
+	paths, err := searchPaths(o)
 	if err != nil {
-		return "", UnknownFileType, false, fmt.Errorf("get homedir failed: %v", err)
+		return "", UnknownFileType, false, err
 	}
 
-	paths = append(paths, home)
-
-	for _, p := range paths {
-		fp, err := filepath.Abs(p)
-		if err != nil {
-			return "", UnknownFileType, false, fmt.Errorf("invalid path '%s': %w", fp, err)
-		}
-
-		fp = filepath.Clean(fp)
-
+	for _, fp := range paths {
 		entries, err := os.ReadDir(fp)
 		if err != nil {
 			continue
@@ -346,6 +363,41 @@ func findConfigFile(o *ConfigOptions) (string, FileType, bool, error) {
 	}
 
 	return "", UnknownFileType, false, nil
+}
+
+// searchPaths returns the absolute directories searched for a config file.
+func searchPaths(o *ConfigOptions) ([]string, error) {
+	paths := slices.Clone(o.Paths)
+
+	// The working directory is opt-in: a config file in an untrusted directory
+	// would otherwise silently change the settings of every tool run there.
+	if o.WorkingDir {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return nil, fmt.Errorf("get current index failed: %v", err)
+		}
+
+		paths = append(paths, cwd)
+	}
+
+	// Find home index.
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, fmt.Errorf("get homedir failed: %v", err)
+	}
+
+	paths = append(paths, home)
+
+	for i, p := range paths {
+		fp, err := filepath.Abs(p) // also cleans the path
+		if err != nil {
+			return nil, fmt.Errorf("invalid path '%s': %w", p, err)
+		}
+
+		paths[i] = fp
+	}
+
+	return paths, nil
 }
 
 // hasParentRef reports whether path contains a ".." element.

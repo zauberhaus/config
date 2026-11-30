@@ -122,6 +122,18 @@ For more advanced usage, including integration with `pflag` and `cobra`, refer t
 
 `<name>` is the name given with `config.WithName`, or `config` without one. `config.WithExtension` and `config.WithExtensions` change the accepted file extensions.
 
+`config.DefaultConfigFile` takes the same options as `Load` and returns the file `Load` would read, without reading it, or `""` if the search finds none:
+
+```go
+file, err := config.DefaultConfigFile(config.WithName("my-app"))
+```
+
+`config.ConfigPaths` returns the directories of step 3 for the same options, for example to show users where a config file can go:
+
+```go
+dirs, err := config.ConfigPaths(config.WithPaths("/etc/my-app"))
+```
+
 The current working directory isn't searched by default. Otherwise a config file in any directory a tool is run from, such as a freshly cloned repository, would silently change its settings.
 
 ### File checks

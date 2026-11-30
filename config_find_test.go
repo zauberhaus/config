@@ -315,3 +315,107 @@ func TestLoad_FileChecks(t *testing.T) {
 		assert.Equal(t, "file.host.com", cfg.Host)
 	})
 }
+
+func TestDefaultConfigFile(t *testing.T) {
+	setup := func(t *testing.T) (string, string) {
+		t.Setenv("HOME", t.TempDir())
+		t.Setenv("CONFIG", "")
+
+		dir := t.TempDir()
+		file := filepath.Join(dir, "default-test.yaml")
+		require.NoError(t, os.WriteFile(file, []byte("a: 1\n"), 0o600))
+
+		return dir, file
+	}
+
+	t.Run("searched file", func(t *testing.T) {
+		dir, file := setup(t)
+
+		got, err := config.DefaultConfigFile(config.WithName("default-test"), config.WithPaths(dir))
+		require.NoError(t, err)
+		assert.Equal(t, file, got)
+	})
+
+	t.Run("nothing found", func(t *testing.T) {
+		setup(t)
+
+		got, err := config.DefaultConfigFile(config.WithName("default-test"))
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
+	t.Run("CONFIG wins over the search", func(t *testing.T) {
+		dir, _ := setup(t)
+		other := filepath.Join(t.TempDir(), "other.json")
+		t.Setenv("CONFIG", other)
+
+		got, err := config.DefaultConfigFile(config.WithName("default-test"), config.WithPaths(dir))
+		require.NoError(t, err)
+		assert.Equal(t, other, got)
+	})
+
+	t.Run("WithFile wins over CONFIG", func(t *testing.T) {
+		setup(t)
+		t.Setenv("CONFIG", "other.json")
+
+		got, err := config.DefaultConfigFile(config.WithFile("missing.yaml"))
+		require.NoError(t, err)
+		assert.Equal(t, "missing.yaml", got)
+	})
+
+	t.Run("path traversal", func(t *testing.T) {
+		setup(t)
+
+		got, err := config.DefaultConfigFile(config.WithFile("../app.yaml"))
+		assert.ErrorContains(t, err, "path traversal")
+		assert.Empty(t, got)
+
+		t.Setenv("CONFIG", "../app.yaml")
+
+		got, err = config.DefaultConfigFile()
+		assert.ErrorContains(t, err, "path traversal")
+		assert.Empty(t, got)
+	})
+}
+
+func TestConfigPaths(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	cwd := t.TempDir()
+	chdir(t, cwd)
+
+	cwd, err := os.Getwd() // resolves symlinks in the temp dir
+	require.NoError(t, err)
+
+	t.Run("home only", func(t *testing.T) {
+		got, err := config.ConfigPaths()
+		require.NoError(t, err)
+		assert.Equal(t, []string{home}, got)
+	})
+
+	t.Run("search order, absolute and clean", func(t *testing.T) {
+		paths := []string{"/etc/app/", "missing"}
+
+		got, err := config.ConfigPaths(config.WithPaths(paths...), config.WithWorkingDir(true))
+		require.NoError(t, err)
+		assert.Equal(t, []string{"/etc/app", filepath.Join(cwd, "missing"), cwd, home}, got)
+		assert.Equal(t, []string{"/etc/app/", "missing"}, paths, "the options must not be changed")
+	})
+
+	t.Run("listed with CONFIG set", func(t *testing.T) {
+		t.Setenv("CONFIG", "other.yaml")
+
+		got, err := config.ConfigPaths()
+		require.NoError(t, err)
+		assert.Equal(t, []string{home}, got)
+	})
+
+	t.Run("no home directory", func(t *testing.T) {
+		t.Setenv("HOME", "")
+
+		got, err := config.ConfigPaths()
+		assert.ErrorContains(t, err, "get homedir failed")
+		assert.Nil(t, got)
+	})
+}
