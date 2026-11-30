@@ -72,7 +72,9 @@ func ConfigPaths(options ...Option) ([]string, error) {
 		opt.Set(o)
 	}
 
-	return searchPaths(o)
+	paths, _, err := searchPaths(o)
+
+	return paths, err
 }
 
 func Load[P ~*T, T any](options ...Option) (P, string, error) {
@@ -325,16 +327,21 @@ func findConfigFile(o *ConfigOptions) (string, FileType, bool, error) {
 		return name, ft, false, nil
 	}
 
-	paths, err := searchPaths(o)
+	paths, skipped, err := searchPaths(o)
 	if err != nil {
 		return "", UnknownFileType, false, err
 	}
 
+	usable := false
+
 	for _, fp := range paths {
 		entries, err := os.ReadDir(fp)
 		if err != nil {
+			skipped = append(skipped, err)
 			continue
 		}
+
+		usable = true
 
 		for _, e := range entries {
 			filename := e.Name()
@@ -362,42 +369,68 @@ func findConfigFile(o *ConfigOptions) (string, FileType, bool, error) {
 		}
 	}
 
+	if o.SkipPathErrors && !usable {
+		return "", UnknownFileType, false, noUsablePath(skipped)
+	}
+
 	return "", UnknownFileType, false, nil
 }
 
+func noUsablePath(errs []error) error {
+	return fmt.Errorf("no usable config search path: %w", std_errors.Join(errs...))
+}
+
 // searchPaths returns the absolute directories searched for a config file.
-func searchPaths(o *ConfigOptions) ([]string, error) {
-	paths := slices.Clone(o.Paths)
+// With SkipPathErrors, the errors of the directories left out are returned in
+// skipped, and err is only set if none is left.
+func searchPaths(o *ConfigOptions) (paths []string, skipped []error, err error) {
+	// skip records the error of a directory and returns nil, or returns the
+	// error if it has to be reported.
+	skip := func(err error) error {
+		if !o.SkipPathErrors {
+			return err
+		}
+
+		skipped = append(skipped, err)
+
+		return nil
+	}
+
+	dirs := slices.Clone(o.Paths)
 
 	// The working directory is opt-in: a config file in an untrusted directory
 	// would otherwise silently change the settings of every tool run there.
 	if o.WorkingDir {
 		cwd, err := os.Getwd()
-		if err != nil {
-			return nil, fmt.Errorf("get current index failed: %v", err)
+		if err == nil {
+			dirs = append(dirs, cwd)
+		} else if err = skip(fmt.Errorf("get current index failed: %v", err)); err != nil {
+			return nil, nil, err
 		}
-
-		paths = append(paths, cwd)
 	}
 
 	// Find home index.
 	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, fmt.Errorf("get homedir failed: %v", err)
+	if err == nil {
+		dirs = append(dirs, home)
+	} else if err = skip(fmt.Errorf("get homedir failed: %v", err)); err != nil {
+		return nil, nil, err
 	}
 
-	paths = append(paths, home)
-
-	for i, p := range paths {
-		fp, err := filepath.Abs(p) // also cleans the path
-		if err != nil {
-			return nil, fmt.Errorf("invalid path '%s': %w", p, err)
+	for _, dir := range dirs {
+		fp, err := filepath.Abs(dir) // also cleans the path
+		if err == nil {
+			paths = append(paths, fp)
+		} else if err = skip(fmt.Errorf("invalid path '%s': %w", dir, err)); err != nil {
+			return nil, nil, err
 		}
-
-		paths[i] = fp
 	}
 
-	return paths, nil
+	if o.SkipPathErrors && len(paths) == 0 {
+		return nil, nil, noUsablePath(skipped)
+	}
+
+	return paths, skipped, nil
 }
 
 // hasParentRef reports whether path contains a ".." element.

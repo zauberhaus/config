@@ -134,6 +134,8 @@ file, err := config.DefaultConfigFile(config.WithName("my-app"))
 dirs, err := config.ConfigPaths(config.WithPaths("/etc/my-app"))
 ```
 
+A search directory that doesn't exist or can't be read is ignored, but `Load` fails if it can't determine the home or working directory, e.g. because `$HOME` isn't set. With `config.SkipPathErrors`, such a directory is skipped too, and `Load` only fails if none of the search directories can be read.
+
 The current working directory isn't searched by default. Otherwise a config file in any directory a tool is run from, such as a freshly cloned repository, would silently change its settings.
 
 ### File checks

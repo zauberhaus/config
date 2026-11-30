@@ -27,8 +27,9 @@ type ConfigOptions struct {
 	Replacer   map[string]string
 	Hooks      []lookup.ParserHook
 
-	WorkingDir    bool
-	WorldWritable bool
+	WorkingDir     bool
+	WorldWritable  bool
+	SkipPathErrors bool
 
 	ctx context.Context
 }
@@ -175,4 +176,13 @@ var Strict Option = optionFunc(func(o *ConfigOptions) {
 // environment variables (see Strict).
 var StrictFile Option = optionFunc(func(o *ConfigOptions) {
 	o.StrictFile = true
+})
+
+// SkipPathErrors skips search directories that can't be used, such as the
+// home directory if $HOME isn't set, instead of failing. Load then only fails
+// if none of the directories can be read. Without it, directories that can't
+// be read are ignored too, even if that is all of them. It doesn't affect a
+// file given with WithFile or $CONFIG, nor the checks on a file that is found.
+var SkipPathErrors Option = optionFunc(func(o *ConfigOptions) {
+	o.SkipPathErrors = true
 })
