@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.6.1](https://github.com/zauberhaus/config/compare/v1.6.0...v1.6.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* add DefaultConfigFile and ConfigPaths functions ([c3647c2](https://github.com/zauberhaus/config/commit/c3647c2c8504fe2fbd5565d3e26a5b270af6c049))
+* add SkipPathErrors option ([582709a](https://github.com/zauberhaus/config/commit/582709ae26afcfd3345101f9be79c9463827a261))
+
 ## [1.6.0](https://github.com/zauberhaus/config/compare/v1.5.1...v1.6.0) (2026-11-29)
 
 
