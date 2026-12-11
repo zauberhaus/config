@@ -526,3 +526,40 @@ func TestSetEnv_WithParserHooks(t *testing.T) {
 		assert.Len(t, o.Hooks, 3)
 	})
 }
+
+func TestSetEnv_WithCallback(t *testing.T) {
+	type Config struct {
+		Host string
+		Port int
+		Tags map[string]string
+	}
+
+	t.Setenv("APP_PORT", "8080")
+	t.Setenv("APP_TAGS[Team]", "core")
+	t.Setenv("APP_HOST", "h")
+	t.Setenv("OTHER_HOST", "x")
+
+	var reported [][2]string
+	_, err := env.Set(&Config{}, env.WithName("app"), env.WithCallback(func(path, name string) {
+		reported = append(reported, [2]string{path, name})
+	}))
+	require.NoError(t, err)
+
+	// each variable applied, in the order Set applies them
+	assert.Equal(t, [][2]string{
+		{"host", "APP_HOST"},
+		{"port", "APP_PORT"},
+		{"tags[TEAM]", "APP_TAGS[Team]"},
+	}, reported)
+}
+
+func TestSetEnv_WithCallbackSkipsFailed(t *testing.T) {
+	type Config struct{ Port int }
+
+	t.Setenv("APP_PORT", "abc")
+
+	called := false
+	_, err := env.Set(&Config{}, env.WithName("app"), env.WithCallback(func(string, string) { called = true }))
+	require.Error(t, err)
+	assert.False(t, called)
+}

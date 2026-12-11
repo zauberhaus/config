@@ -9,7 +9,10 @@ examples/env-list/env-list
 examples/basic/basic
 examples/cobra/cobra
 examples/pflags/pflags
+examples/env-values/env-values
+examples/config-show/config-show
 
 node_modules
 package.json
 package-lock.json
+coverage.xml

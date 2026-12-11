@@ -217,7 +217,7 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 
 	if len(o.Name) > 0 {
 		_, err = env.Set(cfg, env.WithName(o.Name), env.WithStrict(o.Strict), env.WithIndex(o.Index), env.WithParserHooks(o.Hooks...),
-			env.WithReport(func(path, name string) {
+			env.WithCallback(func(path, name string) {
 				o.record(path, source.Source{Kind: source.Env, Name: name})
 			}))
 		if err != nil {
@@ -227,7 +227,7 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 
 	if o.Flags != nil {
 		err = flags.SetFlags(cfg, o.Flags, flags.WithParserHooks(o.Hooks...),
-			flags.WithReport(func(path, flag string) {
+			flags.WithCallback(func(path, flag string) {
 				o.record(path, source.Source{Kind: source.Flag, Name: flag})
 			}))
 		if err != nil {

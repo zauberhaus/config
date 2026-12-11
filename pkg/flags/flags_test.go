@@ -993,3 +993,32 @@ func TestFromCommand_VarPFlags(t *testing.T) {
 		assert.Equal(t, Config{Host: "config.host", Port: 8, Timeout: time.Second}, cfg)
 	})
 }
+
+func TestSetFlags_WithCallback(t *testing.T) {
+	type Config struct {
+		Host string
+		Port int
+		Sub  struct{ Name string }
+	}
+
+	fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
+	fs.String("host", "", "")
+	fs.Int("port", 0, "")
+	fs.String("name", "", "")
+	require.NoError(t, fs.Parse([]string{"--name", "x", "--host", "h"}))
+
+	fl := flags.NewFlagList(nil)
+	require.NoError(t, fl.BindFlag(fs, "Host", fs.Lookup("host")))
+	require.NoError(t, fl.BindFlag(fs, "Port", fs.Lookup("port")))
+	require.NoError(t, fl.BindFlag(fs, "Sub.Name", fs.Lookup("name")))
+
+	var reported [][2]string
+	var cfg Config
+	err := flags.SetFlags(&cfg, fl, flags.WithCallback(func(path, flag string) {
+		reported = append(reported, [2]string{path, flag})
+	}))
+	require.NoError(t, err)
+
+	// only the flags given, in the order of their paths
+	assert.Equal(t, [][2]string{{"host", "host"}, {"sub.name", "name"}}, reported)
+}

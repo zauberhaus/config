@@ -79,8 +79,8 @@ func Set[T any](value T, options ...Option) (T, error) {
 			return *new(T), errors.Wrap("env", names[k], v, err)
 		}
 
-		if o.Report != nil {
-			o.Report(k, names[k])
+		if o.Callback != nil {
+			o.Callback(k, names[k])
 		}
 	}
 

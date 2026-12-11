@@ -367,8 +367,8 @@ func SetFlags[T any](value T, f *Flags, options ...Option) error {
 				return config_errors.Wrap("flag", v.flag.Name, val, err)
 			}
 
-			if o.Report != nil {
-				o.Report(k, v.flag.Name)
+			if o.Callback != nil {
+				o.Callback(k, v.flag.Name)
 			}
 		}
 	}

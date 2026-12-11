@@ -19,7 +19,7 @@ type EnvOptions struct {
 	Replacer map[string]string
 	Hooks    []lookup.ParserHook
 	Mask     func(setting, value string) string
-	Report   func(path, name string)
+	Callback func(path, name string)
 }
 
 type Option interface {
@@ -102,11 +102,11 @@ func WithMask(f func(setting, value string) string) Option {
 	})
 }
 
-// WithReport calls f for each variable Set applies, with the field path it
+// WithCallback calls f for each variable Set applies, with the field path it
 // sets and the variable's name, e.g. to record where the settings come from.
 // It has no effect on List and Values.
-func WithReport(f func(path, name string)) Option {
+func WithCallback(f func(path, name string)) Option {
 	return optionFunc(func(o *EnvOptions) {
-		o.Report = f
+		o.Callback = f
 	})
 }
