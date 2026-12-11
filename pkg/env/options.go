@@ -18,6 +18,8 @@ type EnvOptions struct {
 	Index    index.Index
 	Replacer map[string]string
 	Hooks    []lookup.ParserHook
+	Mask     func(setting, value string) string
+	Report   func(path, name string)
 }
 
 type Option interface {
@@ -88,5 +90,23 @@ func WithIndex(val index.Index) Option {
 func WithReplacer(val map[string]string) Option {
 	return optionFunc(func(o *EnvOptions) {
 		o.Replacer = val
+	})
+}
+
+// WithMask replaces the values Values returns, e.g. to hide secrets: f gets
+// the setting of the variable, as EnvVar.Setting gives it, and its value,
+// and returns the value to show. It has no effect on List and Set.
+func WithMask(f func(setting, value string) string) Option {
+	return optionFunc(func(o *EnvOptions) {
+		o.Mask = f
+	})
+}
+
+// WithReport calls f for each variable Set applies, with the field path it
+// sets and the variable's name, e.g. to record where the settings come from.
+// It has no effect on List and Values.
+func WithReport(f func(path, name string)) Option {
+	return optionFunc(func(o *EnvOptions) {
+		o.Report = f
 	})
 }

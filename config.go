@@ -23,6 +23,7 @@ import (
 	"github.com/zauberhaus/config/pkg/errors"
 	"github.com/zauberhaus/config/pkg/flags"
 	"github.com/zauberhaus/config/pkg/index"
+	"github.com/zauberhaus/config/pkg/source"
 	"github.com/zauberhaus/lookup"
 	"go.yaml.in/yaml/v3"
 )
@@ -142,6 +143,12 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 			}
 		}
 
+		if o.Sources != nil {
+			if err := recordFile(o.Sources, o.File, data); err != nil {
+				return nil, o.File, err
+			}
+		}
+
 		// set default values for struct pointer if set by config file
 		if len(optional) > 0 {
 			var changed []string
@@ -203,24 +210,82 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 			if err != nil {
 				return nil, o.File, errors.Wrap("storage", k, v, err)
 			}
+
+			o.record(k, source.Source{Kind: source.Storage, Name: k})
 		}
 	}
 
 	if len(o.Name) > 0 {
-		_, err = env.Set(cfg, env.WithName(o.Name), env.WithStrict(o.Strict), env.WithIndex(o.Index), env.WithParserHooks(o.Hooks...))
+		_, err = env.Set(cfg, env.WithName(o.Name), env.WithStrict(o.Strict), env.WithIndex(o.Index), env.WithParserHooks(o.Hooks...),
+			env.WithReport(func(path, name string) {
+				o.record(path, source.Source{Kind: source.Env, Name: name})
+			}))
 		if err != nil {
 			return nil, o.File, err
 		}
 	}
 
 	if o.Flags != nil {
-		err = flags.SetFlags(cfg, o.Flags, flags.WithParserHooks(o.Hooks...))
+		err = flags.SetFlags(cfg, o.Flags, flags.WithParserHooks(o.Hooks...),
+			flags.WithReport(func(path, flag string) {
+				o.record(path, source.Source{Kind: source.Flag, Name: flag})
+			}))
 		if err != nil {
 			return nil, o.File, err
 		}
 	}
 
 	return cfg, o.File, nil
+}
+
+// record records src as the source of the setting at the field path, if
+// Load records sources.
+func (o *ConfigOptions) record(path string, src source.Source) {
+	if o.Sources == nil {
+		return
+	}
+
+	if key, ok := o.Index.SettingKey(path); ok {
+		o.Sources.Set(key, src)
+	}
+}
+
+// recordFile records the config file as the source of each setting it has:
+// its values and empty lists. An empty mapping sets nothing below it. JSON is
+// read as YAML.
+func recordFile(s *source.Sources, file string, data []byte) error {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return err
+	}
+
+	src := source.Source{Kind: source.File, Name: file}
+
+	var walk func(n *yaml.Node, key string)
+	walk = func(n *yaml.Node, key string) {
+		switch {
+		case n.Kind == yaml.DocumentNode && len(n.Content) > 0:
+			walk(n.Content[0], key)
+		case n.Kind == yaml.AliasNode && n.Alias != nil:
+			walk(n.Alias, key)
+		case n.Kind == yaml.MappingNode && len(n.Content) > 0:
+			for i := 0; i+1 < len(n.Content); i += 2 {
+				walk(n.Content[i+1], strings.TrimPrefix(key+"."+n.Content[i].Value, "."))
+			}
+		case n.Kind == yaml.SequenceNode && len(n.Content) > 0:
+			for i, item := range n.Content {
+				walk(item, fmt.Sprintf("%s[%d]", key, i))
+			}
+		case n.Kind == yaml.MappingNode:
+			// {}: the settings below it aren't the file's
+		case key != "":
+			s.Set(key, src)
+		}
+	}
+
+	walk(&doc, "")
+
+	return nil
 }
 
 // checkKnownFields fails on keys in data that don't match a field of T, and on

@@ -8,7 +8,16 @@ package flags
 import "github.com/zauberhaus/lookup"
 
 type FlagOptions struct {
-	Hooks []lookup.ParserHook
+	Hooks  []lookup.ParserHook
+	Report func(path, flag string)
+}
+
+// WithReport calls f for each flag SetFlags applies, with the field path it
+// sets and the flag's name, e.g. to record where the settings come from.
+func WithReport(f func(path, flag string)) Option {
+	return optionFunc(func(o *FlagOptions) {
+		o.Report = f
+	})
 }
 
 // WithParserHooks parses the flag values into types the parser doesn't

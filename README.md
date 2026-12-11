@@ -221,6 +221,62 @@ for _, k := range idx.Keys() {
 
 If you use `config.WithReplacer`, pass the same map to `index.New` or `env.WithReplacer`, so the listed names match the ones `Load` reads. See [`examples/env-list`](./examples/env-list/README.md) for a complete example.
 
+`env.Values` lists them for display: one entry per variable, with `[NAME]` or `[N]` for map keys and list indexes, the config file setting it sets (by the `yaml` tags), and the values of those that are set. It takes the options of `env.Set`, so it reports exactly the variables `Load` applies. `env.WithMask` hides secrets.
+
+```go
+vars, err := env.Values(&MyConfig{}, env.WithName("my-app"),
+	env.WithMask(func(setting, value string) string {
+		if strings.HasSuffix(setting, ".token") {
+			return "(set)"
+		}
+		return value
+	}))
+// {Name: "MY_APP_SINKS[N]_TOKEN", Setting: "sinks[N].token", Value: "0=(set)", Set: true}, ...
+```
+
+## Showing the config
+
+`pkg/view` shows a loaded config as YAML or as a flat list of settings, for a command like `my-app config show`. With `config.WithSources`, `Load` records where each setting comes from, and `view.WithSources` notes it on every value, so nothing about defaults or variables has to be repeated by hand:
+
+```go
+import (
+	"github.com/zauberhaus/config/pkg/source"
+	"github.com/zauberhaus/config/pkg/view"
+)
+
+var src source.Sources
+cfg, _, err := config.Load[*MyConfig](config.WithName("my-app"), config.WithFlags(fl), config.WithSources(&src))
+if err != nil {
+	return err
+}
+
+v, err := view.New(cfg, view.WithSources(&src))
+if err != nil {
+	return err
+}
+
+data, err := v.YAML()
+// host: example.com # file
+// port: 9000        # env MY_APP_PORT
+// debug: true       # flag --debug
+// store: ""         # not set
+// log:
+//   level: info     # default
+list := v.Settings() // []view.Setting{{Key: "host", Value: "example.com", Note: "file"}, ...}
+```
+
+The comments are aligned in one column (lines longer than `view.MaxCommentColumn` keep theirs after one space). A value no source set is noted `default`, or `not set` if it is null, `""` or empty. An empty mapping in the file (`p2: {}`) doesn't count as setting what is below it. Without sources, `view.WithDefaults()` marks the values equal to their `default` tag instead.
+
+Rules of the application go on top. Settings are named by their YAML keys; `*` stands for every key of a mapping or item of a list, and list items can be given as `sinks.0` or `sinks[0]`:
+
+```go
+v.Remove("legacy-option", "members.*.name")
+v.Prune("members.*")                          // drop empty settings; an empty member shows as {}
+v.Mask("log.sinks.*.token", func(string) string { return "(set)" })
+v.Default("threshold", len(cfg.Members), "default: all members") // a computed default, only if empty
+v.NotSet("tls.cert", "tls.key")
+```
+
 ## Custom Storage
 
 Use `config.WithStorage` to load values from a source other than a file, such as a database or a key-value store. A storage implements the `config.Storage` interface:
