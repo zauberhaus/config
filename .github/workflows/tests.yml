@@ -45,22 +45,12 @@ jobs:
     - name: Setup gotestfmt
       if: steps.changes.outputs.go == 'true'
       run: |
-        go install github.com/boumenot/gocover-cobertura@latest
-        go install github.com/gotesttools/gotestfmt/v2/cmd/gotestfmt@latest
+        go mod download
 
     - name: Run Tests
       if: steps.changes.outputs.go == 'true'
       run: |
-        ./tests.sh
-
-    - name: Convert go coverage to cobertura format
-      if: steps.changes.outputs.go == 'true'
-      shell: bash
-      run: |
-        gocover-cobertura \
-          -ignore-dirs '^/tools' \
-          -ignore-files '_mock\.go$' \
-          < coverage.txt > coverage.xml
+        ./tests.sh --quiet
 
     - name: Generate code coverage report
       if: steps.changes.outputs.go == 'true'

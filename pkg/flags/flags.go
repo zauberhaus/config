@@ -9,7 +9,9 @@ import (
 	"encoding"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -352,7 +354,8 @@ func SetFlags[T any](value T, f *Flags, options ...Option) error {
 		opt.Set(o)
 	}
 
-	for k, v := range f.flags {
+	for _, k := range slices.Sorted(maps.Keys(f.flags)) {
+		v := f.flags[k]
 		if v.flag.Changed {
 			val, err := v.getValue()
 			if err != nil {
@@ -362,6 +365,10 @@ func SetFlags[T any](value T, f *Flags, options ...Option) error {
 			_, err = lookup.Set(value, k, val, o.Hooks...)
 			if err != nil {
 				return config_errors.Wrap("flag", v.flag.Name, val, err)
+			}
+
+			if o.Callback != nil {
+				o.Callback(k, v.flag.Name)
 			}
 		}
 	}

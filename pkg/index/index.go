@@ -25,7 +25,11 @@ var (
 )
 
 type Item struct {
-	Path     string
+	Path string
+	// Setting is the key of the value in a config file, by the yaml tags,
+	// e.g. "server.api-url" or "server.settings[].name"; empty if a field on
+	// the way has the yaml tag "-".
+	Setting  string
 	Type     reflect.Type
 	Optional bool
 	Flag     string
@@ -44,7 +48,7 @@ func New[T any](d map[string]string) (Index, error) {
 		return nil, nil
 	}
 
-	m, err := collect(v, nil, nil, false, d)
+	m, err := collect(v, nil, nil, nil, false, d)
 	if err != nil {
 		return m, err
 	}
@@ -85,15 +89,20 @@ func (v Index) String() string {
 
 }
 
-func (v Index) Find(name string) (string, bool) {
+// Split splits a variable name, without the prefix, into its key in the index
+// and the indices in its brackets: "A[1]_B[x]" is "A[]_B[]" and [1 x].
+func Split(name string) (string, []string) {
 	var params []string
 
-	matches := braces.FindAllStringSubmatch(name, -1)
-	for _, m := range matches {
+	for _, m := range braces.FindAllStringSubmatch(name, -1) {
 		params = append(params, m[1])
 	}
 
-	name = braces.ReplaceAllString(name, "[]")
+	return braces.ReplaceAllString(name, "[]"), params
+}
+
+func (v Index) Find(name string) (string, bool) {
+	name, params := Split(name)
 
 	if r, ok := v[name]; ok {
 		for _, p := range params {
@@ -104,6 +113,67 @@ func (v Index) Find(name string) (string, bool) {
 	}
 
 	return "", false
+}
+
+// SettingKey is the key in a config file of the setting at the field path
+// (as Find gives it), e.g. "members[P1].addr" is "members.p1.addr" and
+// "sinks[0].type" "sinks[0].type": a map key in lower case, as lookup sets
+// it. It is false if the path isn't in the index or the field isn't read
+// from a file.
+func (v Index) SettingKey(path string) (string, bool) {
+	path = strings.ToLower(path)
+	generic, params := Split(path)
+
+	var item *Item
+	containers := map[string]reflect.Kind{}
+
+	for _, it := range v {
+		if it.Path == generic {
+			item = &it
+		}
+
+		t := it.Type
+		for t != nil && t.Kind() == reflect.Pointer {
+			t = t.Elem()
+		}
+
+		if t != nil {
+			containers[it.Path] = t.Kind()
+		}
+	}
+
+	if item == nil || item.Setting == "" {
+		return "", false
+	}
+
+	var b strings.Builder
+
+	setting := item.Setting
+	pathPos := 0
+
+	for _, p := range params {
+		i := strings.Index(setting, "[]")
+		j := strings.Index(generic[pathPos:], "[]")
+
+		if i < 0 || j < 0 {
+			return "", false
+		}
+
+		b.WriteString(setting[:i])
+
+		if containers[generic[:pathPos+j]] == reflect.Map {
+			b.WriteString("." + p)
+		} else {
+			b.WriteString("[" + p + "]")
+		}
+
+		setting = setting[i+2:]
+		pathPos += j + 2
+	}
+
+	b.WriteString(setting)
+
+	return b.String(), true
 }
 
 func (v Index) Exists(name string) bool {
@@ -149,7 +219,7 @@ func (d Index) Items() []Item {
 	return items
 }
 
-func collect(v reflect.Type, tag []string, path []string, skip bool, d map[string]string) (map[string]Item, error) {
+func collect(v reflect.Type, tag, path, setting []string, skip bool, d map[string]string) (map[string]Item, error) {
 	m := map[string]Item{}
 	isPtr := false
 
@@ -174,21 +244,24 @@ func collect(v reflect.Type, tag []string, path []string, skip bool, d map[strin
 		if !skip {
 			m[strings.Join(tag, "_")] = Item{
 				Path:     strings.Join(path, "."),
+				Setting:  settingOf(setting),
 				Type:     v,
 				Optional: isPtr,
 			}
 
 			tag[len(tag)-1] += "[]"
 			path[len(path)-1] += "[]"
+			setting[len(setting)-1] += "[]"
 
 			if ma {
 				m[strings.Join(tag, "_")] = Item{
 					Path:     strings.Join(path, "."),
+					Setting:  settingOf(setting),
 					Type:     e,
 					Optional: isPtr,
 				}
 			} else {
-				tmp, err := collect(e, tag, path, false, d)
+				tmp, err := collect(e, tag, path, setting, false, d)
 				if err != nil {
 					return tmp, err
 				}
@@ -197,7 +270,7 @@ func collect(v reflect.Type, tag []string, path []string, skip bool, d map[strin
 			}
 		} else {
 			if !ma {
-				tmp, err := collect(e, tag, path, skip, d)
+				tmp, err := collect(e, tag, path, setting, skip, d)
 				if err != nil {
 					return tmp, err
 				}
@@ -215,6 +288,7 @@ func collect(v reflect.Type, tag []string, path []string, skip bool, d map[strin
 
 			m[strings.Join(tag, "_")] = Item{
 				Path:     strings.Join(path, "."),
+				Setting:  settingOf(setting),
 				Type:     v,
 				Optional: isPtr,
 			}
@@ -225,13 +299,15 @@ func collect(v reflect.Type, tag []string, path []string, skip bool, d map[strin
 
 			if field.IsExported() {
 				env := field.Tag.Get("env")
+				key := yamlKey(field)
 
 				if env == "--" {
 					continue
 				} else if env == "-" {
 
 					path := append(path, strings.ToLower(field.Name))
-					tmp, err := collect(field.Type, tag, path, true, d)
+					setting := append(setting, key)
+					tmp, err := collect(field.Type, tag, path, setting, true, d)
 					if err != nil {
 						return tmp, err
 					}
@@ -250,9 +326,10 @@ func collect(v reflect.Type, tag []string, path []string, skip bool, d map[strin
 
 					tag := append(tag, SnakeCase(env))
 					path := append(path, strings.ToLower(field.Name))
+					setting := append(setting, key)
 					fieldPath := strings.Join(path, ".") // collect appends [] to path for slices
 
-					tmp, err := collect(field.Type, tag, path, false, d)
+					tmp, err := collect(field.Type, tag, path, setting, false, d)
 					if err != nil {
 						return tmp, err
 					}
@@ -277,6 +354,7 @@ func collect(v reflect.Type, tag []string, path []string, skip bool, d map[strin
 		if !skip {
 			m[strings.Join(tag, "_")] = Item{
 				Path:     strings.Join(path, "."),
+				Setting:  settingOf(setting),
 				Type:     v,
 				Optional: isPtr,
 			}
@@ -284,6 +362,45 @@ func collect(v reflect.Type, tag []string, path []string, skip bool, d map[strin
 	}
 
 	return m, nil
+}
+
+// yamlKey is the key of the field in a config file: its yaml name, the
+// field name in lower case without one, "" if it's inlined and "-" if it's
+// skipped.
+func yamlKey(field reflect.StructField) string {
+	name, opts, _ := strings.Cut(field.Tag.Get("yaml"), ",")
+	if name == "" {
+		if slices.Contains(strings.Split(opts, ","), "inline") {
+			return ""
+		}
+
+		return strings.ToLower(field.Name)
+	}
+
+	return name
+}
+
+// settingOf joins the yaml keys of a path, "" if one of them is skipped.
+func settingOf(keys []string) string {
+	var parts []string
+
+	for _, k := range keys {
+		switch strings.TrimSuffix(k, "[]") {
+		case "-":
+			return ""
+		case "":
+			// inlined: the field's settings are its parent's
+			if k != "" && len(parts) > 0 {
+				parts[len(parts)-1] += k
+			} else if k != "" {
+				parts = append(parts, k)
+			}
+		default:
+			parts = append(parts, k)
+		}
+	}
+
+	return strings.Join(parts, ".")
 }
 
 // insert adds the items of src to dst. Two fields with the same environment

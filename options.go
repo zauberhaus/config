@@ -10,6 +10,7 @@ import (
 
 	"github.com/zauberhaus/config/pkg/flags"
 	"github.com/zauberhaus/config/pkg/index"
+	"github.com/zauberhaus/config/pkg/source"
 	"github.com/zauberhaus/lookup"
 )
 
@@ -26,6 +27,7 @@ type ConfigOptions struct {
 	Extensions []Extension
 	Replacer   map[string]string
 	Hooks      []lookup.ParserHook
+	Sources    *source.Sources
 
 	WorkingDir     bool
 	WorldWritable  bool
@@ -186,3 +188,13 @@ var StrictFile Option = optionFunc(func(o *ConfigOptions) {
 var SkipPathErrors Option = optionFunc(func(o *ConfigOptions) {
 	o.SkipPathErrors = true
 })
+
+// WithSources makes Load record in s where each setting comes from: the
+// config file (each key it has), the storage, an environment variable or a
+// flag, the last one applied for a setting winning. A setting none of them
+// sets has its default. Pass s to view.WithSources to show it.
+func WithSources(s *source.Sources) Option {
+	return optionFunc(func(o *ConfigOptions) {
+		o.Sources = s
+	})
+}

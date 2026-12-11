@@ -8,6 +8,8 @@
 -   **Structured Configuration**: Map configuration settings directly into Go structs, supporting default values defined via struct tags.
 -   **Pluggable Storage**: Merge values from any backend (database, key-value store, remote service) by implementing the small `Storage` interface.
 -   **Configuration Precedence**: A well-defined hierarchy ensures that configuration values are applied consistently.
+-   **Showing the Config**: Show the loaded config as YAML or as a list of settings, each value noted with where it comes from (file, storage, environment variable, flag or default), with secrets masked.
+-   **Listing Environment Variables**: List the variables a config accepts, with the settings they set and their current values.
 -   **Easy Integration**: Designed for seamless integration into existing Go applications, with explicit support for [cobra](https://github.com/spf13/cobra) and [pflag](https://github.com/spf13/pflag).
 
 ## Installation
@@ -107,7 +109,9 @@ For more advanced usage, including integration with `pflag` and `cobra`, refer t
 -   [`examples/cobra`](./examples/cobra/README.md)
 -   [`examples/cobra-autobinding`](./examples/cobra-autobinding/README.md)
 -   [`examples/pflags`](./examples/pflags/README.md)
--   [`examples/env-list`](./examples/env-list/README.md)
+-   [`examples/env-list`](./examples/env-list/README.md): the names of the environment variables
+-   [`examples/env-values`](./examples/env-values/README.md): the environment variables with their settings and values
+-   [`examples/config-show`](./examples/config-show/README.md): the loaded config, each value with its source
 
 ## Config File Lookup
 
@@ -174,6 +178,24 @@ When multiple configuration sources are defined, `config` resolves values based 
 
 This order ensures that command-line flags always override environment variables, which in turn override storage and configuration file settings, and finally, struct defaults provide a baseline.
 
+To find out which source a setting finally came from, pass `config.WithSources`; see [Showing the config](#showing-the-config).
+
+### Callbacks
+
+`env.Set` and `flags.SetFlags`, which `Load` uses for environment variables and flags, can report each value they apply with `env.WithCallback` and `flags.WithCallback`. The callback gets the field path that was set (lower-case field names, map keys and indexes in brackets) and the name of the variable or flag, as it was given. It is only called after the value was set successfully, in the order the values are applied:
+
+```go
+_, err := env.Set(cfg, env.WithName("my-app"), env.WithCallback(func(path, name string) {
+	log.Printf("%s set by %s", path, name) // port set by MY_APP_PORT, tags[TEAM] set by MY_APP_TAGS[Team]
+}))
+
+err = flags.SetFlags(cfg, fl, flags.WithCallback(func(path, flag string) {
+	log.Printf("%s set by --%s", path, flag) // only the flags that were given
+}))
+```
+
+With `Load`, use `config.WithSources` instead: it is built on these callbacks.
+
 ## Environment Variables
 
 Environment variable names are built from the name given with `config.WithName` and the field names of the config struct:
@@ -221,19 +243,80 @@ for _, k := range idx.Keys() {
 
 If you use `config.WithReplacer`, pass the same map to `index.New` or `env.WithReplacer`, so the listed names match the ones `Load` reads. See [`examples/env-list`](./examples/env-list/README.md) for a complete example.
 
+`env.Values` lists them for display: one entry per variable, with `[NAME]` or `[N]` for map keys and list indexes, the config file setting it sets (by the `yaml` tags), and the values of those that are set. A list or map of values has an entry for the whole value (`MY_APP_HOSTS=a,b`) and one for its items (`MY_APP_HOSTS[N]`); a struct, or a list or map of structs, has none of its own, only its fields. It takes the options of `env.Set`, so it reports exactly the variables `Load` applies. `env.WithMask` hides secrets.
+
+```go
+vars, err := env.Values(&MyConfig{}, env.WithName("my-app"),
+	env.WithMask(func(setting, value string) string {
+		if strings.HasSuffix(setting, ".token") {
+			return "(set)"
+		}
+		return value
+	}))
+// {Name: "MY_APP_SINKS[N]_TOKEN", Setting: "sinks[N].token", Value: "0=(set)", Set: true}, ...
+```
+
+See [`examples/env-values`](./examples/env-values/README.md) for a complete example.
+
+## Showing the config
+
+`pkg/view` shows a loaded config as YAML or as a flat list of settings, for a command like `my-app config show`. With `config.WithSources`, `Load` records where each setting comes from, and `view.WithSources` notes it on every value, so nothing about defaults or variables has to be repeated by hand:
+
+```go
+import (
+	"github.com/zauberhaus/config/pkg/source"
+	"github.com/zauberhaus/config/pkg/view"
+)
+
+var src source.Sources
+cfg, _, err := config.Load[*MyConfig](config.WithName("my-app"), config.WithFlags(fl), config.WithSources(&src))
+if err != nil {
+	return err
+}
+
+v, err := view.New(cfg, view.WithSources(&src))
+if err != nil {
+	return err
+}
+
+data, err := v.YAML()
+// host: example.com # file
+// port: 9000        # env MY_APP_PORT
+// debug: true       # flag --debug
+// store: ""         # not set
+// log:
+//   level: info     # default
+list := v.Settings() // []view.Setting{{Key: "host", Value: "example.com", Note: "file"}, ...}
+```
+
+The comments are aligned in one column (lines longer than `view.MaxCommentColumn` keep theirs after one space). A value no source set is noted `default`, or `not set` if it is null, `""` or empty. When more than one source sets a setting, the last one applied wins, as in [Configuration Precedence](#configuration-precedence); a whole list set by a variable (`MY_APP_TAGS=a,b`) replaces the items the file set. An empty mapping in the file (`p2: {}`) doesn't count as setting what is below it. `source.Sources` can also be read directly: `src.Get("log.level")` returns the source of a setting, `src.Keys()` all the settings recorded. Without sources, `view.WithDefaults()` marks the values equal to their `default` tag instead.
+
+Rules of the application go on top. Settings are named by their YAML keys; `*` stands for every key of a mapping or item of a list, and list items can be given as `sinks.0` or `sinks[0]`:
+
+```go
+v.Remove("legacy-option", "members.*.name")
+v.Prune("members.*")                          // drop empty settings; an empty member shows as {}
+v.Mask("log.sinks.*.token", func(string) string { return "(set)" })
+v.Default("threshold", len(cfg.Members), "default: all members") // a computed default, only if empty
+v.NotSet("tls.cert", "tls.key")
+```
+
+See [`examples/config-show`](./examples/config-show/README.md) for a complete example.
+
 ## Custom Storage
 
 Use `config.WithStorage` to load values from a source other than a file, such as a database or a key-value store. A storage implements the `config.Storage` interface:
 
 ```go
 type Storage interface {
-	All() (map[string]any, error)
-	Get(key string) (any, error)
-	Set(key string, val any) error
+	All(ctx context.Context) (map[string]any, error)
+	Get(ctx context.Context, key string) (any, error)
+	Set(ctx context.Context, key string, val any) error
+	Delete(ctx context.Context, key string) error
 }
 ```
 
-`Load` calls `All()` once and applies every entry to the configuration struct. Keys are lower-case, dot-separated field paths (e.g. `host`, `sub.name`, `sub2.name`) and values must be assignable to the target field. `Load` returns an error if `All()` fails, if a key doesn't match a field, or if a value has the wrong type. `Get` and `Set` are not used by `Load`; they are there so the same storage can be used to read and persist individual settings.
+`Load` calls `All()` once, with the context given with `config.WithContext` (`context.Background()` without one), and applies every entry to the configuration struct. Keys are lower-case, dot-separated field paths (e.g. `host`, `sub.name`, `sub2.name`) and values must be assignable to the target field. `Load` returns an error if `All()` fails, if a key doesn't match a field, or if a value has the wrong type. `Get`, `Set` and `Delete` are not used by `Load`; they are there so the same storage can be used to read, persist and remove individual settings.
 
 ```go
 type MyConfig struct {
@@ -247,9 +330,9 @@ type MyConfig struct {
 // memStorage is a minimal in-memory Storage.
 type memStorage map[string]any
 
-func (m memStorage) All() (map[string]any, error) { return m, nil }
+func (m memStorage) All(context.Context) (map[string]any, error) { return m, nil }
 
-func (m memStorage) Get(key string) (any, error) {
+func (m memStorage) Get(_ context.Context, key string) (any, error) {
 	v, ok := m[key]
 	if !ok {
 		return nil, fmt.Errorf("key not found: %s", key)
@@ -257,8 +340,13 @@ func (m memStorage) Get(key string) (any, error) {
 	return v, nil
 }
 
-func (m memStorage) Set(key string, val any) error {
+func (m memStorage) Set(_ context.Context, key string, val any) error {
 	m[key] = val
+	return nil
+}
+
+func (m memStorage) Delete(_ context.Context, key string) error {
+	delete(m, key)
 	return nil
 }
 

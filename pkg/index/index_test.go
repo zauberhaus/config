@@ -53,28 +53,28 @@ type IndexTestConfig struct {
 func Test_Index(t *testing.T) {
 	var cfg IndexTestConfig
 	expected := index.Index{
-		"DB":                       {Path: "db", Type: reflect.TypeOf(cfg.Db)},
-		"DB_TAGS":                  {Path: "db.tags", Type: reflect.TypeOf(cfg.Db.Tags)},
-		"DB_TAGS[]":                {Path: "db.tags[]", Type: reflect.TypeOf(cfg.Db.Tags).Elem()},
-		"DB_USER":                  {Path: "db.user", Type: reflect.TypeOf(cfg.Db.User)},
-		"SERVER":                   {Path: "server", Type: reflect.TypeOf(cfg.Server)},
-		"SERVER_API_URL":           {Path: "server.apiurl", Type: reflect.TypeOf(cfg.Server.APIUrl)},
-		"SERVER_FLAGS":             {Path: "server.flags", Type: reflect.TypeOf(cfg.Server.Flags)},
-		"SERVER_FLAGS[]":           {Path: "server.flags[]", Type: reflect.TypeOf(cfg.Server.Flags).Elem()},
-		"SERVER_HOST":              {Path: "server.host", Type: reflect.TypeOf(cfg.Server.Host)},
-		"SERVER_NAME":              {Path: "server.settings2.name", Type: reflect.TypeOf(cfg.Server.Settings2.Name)},
-		"SERVER_PORT":              {Path: "server.port", Type: reflect.TypeOf(cfg.Server.Port)},
-		"SERVER_ROUTE":             {Path: "server.route", Type: reflect.TypeOf(cfg.Server.Route)},
-		"SERVER_ROUTE[]":           {Path: "server.route[]", Type: reflect.TypeOf(cfg.Server.Route).Elem()},
-		"SERVER_SETTINGS":          {Path: "server.settings", Type: reflect.TypeOf(cfg.Server.Settings)},
-		"SERVER_SETTINGS[]":        {Path: "server.settings[]", Type: reflect.TypeOf(cfg.Server.Settings).Elem()},
-		"SERVER_SETTINGS[]_NAME":   {Path: "server.settings[].name", Type: reflect.TypeOf("")},
-		"SERVER_SETTINGS[]_TAGS":   {Path: "server.settings[].tags", Type: reflect.TypeOf(map[string]string{})},
-		"SERVER_SETTINGS[]_TAGS[]": {Path: "server.settings[].tags[]", Type: reflect.TypeOf("")},
-		"SERVER_SETTINGS[]_VALUE":  {Path: "server.settings[].value", Type: reflect.TypeOf(0)},
-		"SERVER_VERY_LONG_NAME":    {Path: "server.verylongname", Type: reflect.TypeOf(true)},
-		"SERVER_WL":                {Path: "server.whitelist", Type: reflect.TypeOf(cfg.Server.WhiteList)},
-		"SERVER_WL[]":              {Path: "server.whitelist[]", Type: reflect.TypeOf(cfg.Server.WhiteList).Elem()},
+		"DB":                       {Path: "db", Setting: "db", Type: reflect.TypeOf(cfg.Db)},
+		"DB_TAGS":                  {Path: "db.tags", Setting: "db.tags", Type: reflect.TypeOf(cfg.Db.Tags)},
+		"DB_TAGS[]":                {Path: "db.tags[]", Setting: "db.tags[]", Type: reflect.TypeOf(cfg.Db.Tags).Elem()},
+		"DB_USER":                  {Path: "db.user", Setting: "db.user", Type: reflect.TypeOf(cfg.Db.User)},
+		"SERVER":                   {Path: "server", Setting: "server", Type: reflect.TypeOf(cfg.Server)},
+		"SERVER_API_URL":           {Path: "server.apiurl", Setting: "server.apiurl", Type: reflect.TypeOf(cfg.Server.APIUrl)},
+		"SERVER_FLAGS":             {Path: "server.flags", Setting: "server.flags", Type: reflect.TypeOf(cfg.Server.Flags)},
+		"SERVER_FLAGS[]":           {Path: "server.flags[]", Setting: "server.flags[]", Type: reflect.TypeOf(cfg.Server.Flags).Elem()},
+		"SERVER_HOST":              {Path: "server.host", Setting: "server.host", Type: reflect.TypeOf(cfg.Server.Host)},
+		"SERVER_NAME":              {Path: "server.settings2.name", Setting: "server.settings2.name", Type: reflect.TypeOf(cfg.Server.Settings2.Name)},
+		"SERVER_PORT":              {Path: "server.port", Setting: "server.port", Type: reflect.TypeOf(cfg.Server.Port)},
+		"SERVER_ROUTE":             {Path: "server.route", Setting: "server.route", Type: reflect.TypeOf(cfg.Server.Route)},
+		"SERVER_ROUTE[]":           {Path: "server.route[]", Setting: "server.route[]", Type: reflect.TypeOf(cfg.Server.Route).Elem()},
+		"SERVER_SETTINGS":          {Path: "server.settings", Setting: "server.settings", Type: reflect.TypeOf(cfg.Server.Settings)},
+		"SERVER_SETTINGS[]":        {Path: "server.settings[]", Setting: "server.settings[]", Type: reflect.TypeOf(cfg.Server.Settings).Elem()},
+		"SERVER_SETTINGS[]_NAME":   {Path: "server.settings[].name", Setting: "server.settings[].name", Type: reflect.TypeOf("")},
+		"SERVER_SETTINGS[]_TAGS":   {Path: "server.settings[].tags", Setting: "server.settings[].tags", Type: reflect.TypeOf(map[string]string{})},
+		"SERVER_SETTINGS[]_TAGS[]": {Path: "server.settings[].tags[]", Setting: "server.settings[].tags[]", Type: reflect.TypeOf("")},
+		"SERVER_SETTINGS[]_VALUE":  {Path: "server.settings[].value", Setting: "server.settings[].value", Type: reflect.TypeOf(0)},
+		"SERVER_VERY_LONG_NAME":    {Path: "server.verylongname", Setting: "server.verylongname", Type: reflect.TypeOf(true)},
+		"SERVER_WL":                {Path: "server.whitelist", Setting: "server.whitelist", Type: reflect.TypeOf(cfg.Server.WhiteList)},
+		"SERVER_WL[]":              {Path: "server.whitelist[]", Setting: "server.whitelist[]", Type: reflect.TypeOf(cfg.Server.WhiteList).Elem()},
 	}
 
 	expected2 := `- DB:
@@ -554,4 +554,94 @@ func TestNew_DuplicateEnvName(t *testing.T) {
 		assert.True(t, ok)
 		assert.Equal(t, "common.host", p)
 	})
+}
+
+func TestIndex_Setting(t *testing.T) {
+	type Sink struct {
+		Type  string
+		Token string `yaml:"token,omitempty"`
+	}
+	type Common struct {
+		Level string `yaml:"log-level"`
+	}
+	type Config struct {
+		Common  `yaml:",inline"`
+		APIUrl  string `yaml:"api-url"`
+		Members map[string]struct {
+			Address string `yaml:"addr"`
+		}
+		Sinks  []Sink `yaml:"sinks"`
+		Secret string `yaml:"-"`
+		Hidden struct {
+			Name string
+		} `yaml:"-"`
+	}
+
+	idx, err := index.New[Config](nil)
+	require.NoError(t, err)
+
+	tests := map[string]string{
+		"COMMON_LEVEL":      "log-level",
+		"COMMON":            "",
+		"APIURL":            "api-url",
+		"MEMBERS":           "members",
+		"MEMBERS[]_ADDRESS": "members[].addr",
+		"SINKS":             "sinks",
+		"SINKS[]":           "sinks[]",
+		"SINKS[]_TOKEN":     "sinks[].token",
+		"SECRET":            "",
+		"HIDDEN_NAME":       "",
+	}
+
+	for k, setting := range tests {
+		if assert.Contains(t, idx, k) {
+			assert.Equal(t, setting, idx[k].Setting, k)
+		}
+	}
+}
+
+func TestSplit(t *testing.T) {
+	key, params := index.Split("A[1]_B[xY]_C")
+	assert.Equal(t, "A[]_B[]_C", key)
+	assert.Equal(t, []string{"1", "xY"}, params)
+
+	key, params = index.Split("A_B")
+	assert.Equal(t, "A_B", key)
+	assert.Nil(t, params)
+}
+
+func TestIndex_SettingKey(t *testing.T) {
+	type Config struct {
+		Members map[string]*struct {
+			Address string `yaml:"addr"`
+		}
+		Sinks []struct {
+			Tags map[string]string
+		} `yaml:"log-sinks"`
+		Port   int
+		Secret string `yaml:"-"`
+	}
+
+	idx, err := index.New[Config](nil)
+	require.NoError(t, err)
+
+	tests := map[string]string{
+		"port":                "port",
+		"members[P1].address": "members.p1.addr",
+		"members":             "members",
+		"sinks[0].tags[Team]": "log-sinks[0].tags.team",
+		"sinks[2]":            "log-sinks[2]",
+		"sinks":               "log-sinks",
+	}
+
+	for path, key := range tests {
+		got, ok := idx.SettingKey(path)
+		assert.True(t, ok, path)
+		assert.Equal(t, key, got, path)
+	}
+
+	for _, path := range []string{"secret", "unknown", "port[1]"} {
+		_, ok := idx.SettingKey(path)
+		assert.False(t, ok, path)
+	}
 }

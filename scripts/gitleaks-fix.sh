@@ -29,21 +29,12 @@ cd "$(dirname "$0")/.."
 
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 1; }
 
-# Same as security.sh: the installed binary, else the latest version via go run.
-run_gitleaks() {
-  if command -v gitleaks >/dev/null 2>&1; then
-    gitleaks "$@"
-  else
-    go run "github.com/zricethezav/gitleaks/v8@latest" "$@"
-  fi
-}
-
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 # Exit code 1 only means "leaks found"; the reports are what matters here.
-run_gitleaks dir --no-banner --redact --exit-code 0 -f json -r "$tmp/dir.json" . >"$tmp/run.log" 2>&1 || true
-run_gitleaks git --no-banner --redact --exit-code 0 -f json -r "$tmp/git.json" . >>"$tmp/run.log" 2>&1 || true
+go tool gitleaks dir --no-banner --redact --exit-code 0 -f json -r "$tmp/dir.json" . >"$tmp/run.log" 2>&1 || true
+go tool gitleaks git --no-banner --redact --exit-code 0 -f json -r "$tmp/git.json" . >>"$tmp/run.log" 2>&1 || true
 
 # One tab separated line per finding: fingerprint, rule, location, commit.
 jq -r -s '

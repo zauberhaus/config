@@ -3,7 +3,7 @@
 // Zauberhaus licenses this file to you under the Apache 2.0 License.
 // See the LICENSE file in the project root for more information.
 
-//go:generate go run go.uber.org/mock/mockgen@latest --typed --write_package_comment=false -destination=storage_mock.go -source=$GOFILE -package=$GOPACKAGE
+//go:generate go tool mockgen --typed --write_package_comment=false -destination=storage_mock.go -source=$GOFILE -package=$GOPACKAGE
 
 package config
 

@@ -1,0 +1,14 @@
+host: example.com
+members:
+  p1:
+    address: p1.example.com:8443
+  p2: {}
+log:
+  sinks:
+    - type: splunk
+      url: https://splunk.example.com
+      token: secret
+    - type: http
+      url: https://logs.example.com
+      token: env:LOG_TOKEN
+legacy: old
