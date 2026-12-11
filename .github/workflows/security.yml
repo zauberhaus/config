@@ -29,8 +29,8 @@ jobs:
     - name: Run govulncheck
       run: govulncheck ./...
 
-    - name: Run govulncheck
-      run: gosec ./... 
+    - name: Run gosec
+      run: gosec ./...
 
     - name: Run gitleaks (working tree)
       run: gitleaks dir --no-banner --redact .

@@ -29,12 +29,18 @@ done
 
 cd "$(dirname "$0")/.."
 
-# modules lists every module that provides a package this project builds or
-# tests. The full module graph ('go list -m all') also contains modules that
-# only our dependencies' own tests need — go get never moves those, so
+# packages are the packages whose dependencies are upgraded: this project's own
+# (./...) and the tools of the tool block in go.mod (tool). Most indirect
+# requirements in go.mod are dependencies of the tools: './...' alone misses
+# them.
+PACKAGES=(./... tool)
+
+# modules lists every module that provides a package this project or its tools
+# build or test. The full module graph ('go list -m all') also contains modules
+# that only our dependencies' own tests need — go get never moves those, so
 # reporting them would promise upgrades that never happen.
 modules() {
-    go list -deps -test -f '{{with .Module}}{{.Path}}{{end}}' ./... | sort -u | grep -v '^$'
+    go list -deps -test -f '{{with .Module}}{{.Path}}{{end}}' "${PACKAGES[@]}" | sort -u | grep -v '^$'
 }
 
 # outdated prints "<module> <version> -> <new version>" for each module with a
@@ -106,7 +112,7 @@ if [[ $PATCH -eq 1 ]]; then
     fi
 else
     echo "==> upgrading dependencies"
-    go get -u -t ./...
+    go get -u -t "${PACKAGES[@]}"
 fi
 
 echo "==> tidying go.mod"
@@ -114,6 +120,7 @@ go mod tidy
 
 echo "==> building"
 go build ./...
+go build tool
 
 echo "==> vetting"
 go vet ./...
