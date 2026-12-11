@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.0](https://github.com/zauberhaus/config/compare/v1.6.1...v1.7.0) (2026-12-11)
+
+
+### Features
+
+* add env.Values, view and source packages ([c2c304c](https://github.com/zauberhaus/config/commit/c2c304ca3ee09b5735a449d3ea9b9db8119c32c7))
+
 ## [1.6.1](https://github.com/zauberhaus/config/compare/v1.6.0...v1.6.1) (2026-11-30)
 
 
