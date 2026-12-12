@@ -185,7 +185,7 @@ if ! $ASSUME_YES; then
 fi
 
 log "Merging PR #$PR"
-gh pr merge "$PR" --merge
+gh pr merge "$PR" --merge --auto
 MERGE_SHA=$(gh pr view "$PR" --json mergeCommit --jq .mergeCommit.oid)
 
 # The merge to main triggers the workflow only if Go, module or CHANGELOG.md files changed.
