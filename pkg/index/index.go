@@ -101,12 +101,15 @@ func Split(name string) (string, []string) {
 	return braces.ReplaceAllString(name, "[]"), params
 }
 
+// Find returns the field path of name, e.g. "MEMBERS[P1]_ADDRESS" is
+// "members[p1].addr". Map keys are lower-cased: lookup matches them
+// case-sensitively and config files have them in lower case.
 func (v Index) Find(name string) (string, bool) {
 	name, params := Split(name)
 
 	if r, ok := v[name]; ok {
 		for _, p := range params {
-			r.Path = strings.Replace(r.Path, "[]", "["+p+"]", 1)
+			r.Path = strings.Replace(r.Path, "[]", "["+strings.ToLower(p)+"]", 1)
 		}
 
 		return r.Path, true

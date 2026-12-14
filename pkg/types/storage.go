@@ -5,20 +5,10 @@
 
 //go:generate go tool mockgen --typed --write_package_comment=false -destination=storage_mock.go -source=$GOFILE -package=$GOPACKAGE
 
-package config
+package types
 
-import "context"
-
-type FileType int
-type Extension struct {
-	Name     string
-	FileType FileType
-}
-
-const (
-	UnknownFileType FileType = iota
-	JSON
-	YAML
+import (
+	"context"
 )
 
 type Storage interface {

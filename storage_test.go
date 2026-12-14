@@ -20,17 +20,18 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zauberhaus/config"
 	"github.com/zauberhaus/config/pkg/flags"
+	"github.com/zauberhaus/config/pkg/types"
 	"go.uber.org/mock/gomock"
 )
 
-// memStorage is an in-memory config.Storage.
+// memStorage is an in-memory types.Storage.
 type memStorage struct {
 	data   map[string]any
 	allErr error
 	setErr error
 }
 
-var _ config.Storage = (*memStorage)(nil)
+var _ types.Storage = (*memStorage)(nil)
 
 func newMemStorage(data map[string]any) *memStorage {
 	if data == nil {
@@ -81,7 +82,7 @@ func TestStorage_Interface(t *testing.T) {
 	ctx := t.Context()
 
 	t.Run("set and get", func(t *testing.T) {
-		var s config.Storage = newMemStorage(nil)
+		var s types.Storage = newMemStorage(nil)
 
 		require.NoError(t, s.Set(ctx, "host", "example.com"))
 
@@ -91,14 +92,14 @@ func TestStorage_Interface(t *testing.T) {
 	})
 
 	t.Run("get missing key", func(t *testing.T) {
-		var s config.Storage = newMemStorage(nil)
+		var s types.Storage = newMemStorage(nil)
 
 		_, err := s.Get(ctx, "missing")
 		assert.Error(t, err)
 	})
 
 	t.Run("set overwrites", func(t *testing.T) {
-		var s config.Storage = newMemStorage(map[string]any{"port": 1})
+		var s types.Storage = newMemStorage(map[string]any{"port": 1})
 
 		require.NoError(t, s.Set(ctx, "port", 2))
 
@@ -108,7 +109,7 @@ func TestStorage_Interface(t *testing.T) {
 	})
 
 	t.Run("all returns every entry", func(t *testing.T) {
-		var s config.Storage = newMemStorage(nil)
+		var s types.Storage = newMemStorage(nil)
 
 		require.NoError(t, s.Set(ctx, "host", "a"))
 		require.NoError(t, s.Set(ctx, "port", 1))
@@ -266,11 +267,11 @@ func TestLoad_StorageMock(t *testing.T) {
 
 	require.NoError(t, os.Chdir(t.TempDir()))
 
-	var _ config.Storage = (*config.MockStorage)(nil)
+	var _ types.Storage = (*types.MockStorage)(nil)
 
 	t.Run("reads the storage once and only uses All", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
-		s := config.NewMockStorage(ctrl)
+		s := types.NewMockStorage(ctrl)
 
 		// Get and Set have no expectation: any call fails the test.
 		s.EXPECT().All(gomock.Any()).Return(map[string]any{"host": "mock.host.com", "sub.name": "mock-sub"}, nil).Times(1)
@@ -285,7 +286,7 @@ func TestLoad_StorageMock(t *testing.T) {
 
 	t.Run("reads the storage on every load", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
-		s := config.NewMockStorage(ctrl)
+		s := types.NewMockStorage(ctrl)
 
 		hosts := []string{"first.host.com", "second.host.com"}
 		calls := 0
@@ -306,7 +307,7 @@ func TestLoad_StorageMock(t *testing.T) {
 
 	t.Run("nil map is accepted", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
-		s := config.NewMockStorage(ctrl)
+		s := types.NewMockStorage(ctrl)
 
 		s.EXPECT().All(gomock.Any()).Return(nil, nil)
 
@@ -317,7 +318,7 @@ func TestLoad_StorageMock(t *testing.T) {
 
 	t.Run("error from All is returned", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
-		s := config.NewMockStorage(ctrl)
+		s := types.NewMockStorage(ctrl)
 
 		boom := errors.New("storage unavailable")
 		s.EXPECT().All(gomock.Any()).Return(nil, boom)
@@ -329,7 +330,7 @@ func TestLoad_StorageMock(t *testing.T) {
 
 	t.Run("unknown key is returned as error", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
-		s := config.NewMockStorage(ctrl)
+		s := types.NewMockStorage(ctrl)
 
 		s.EXPECT().All(gomock.Any()).Return(map[string]any{"does.not.exist": "x"}, nil)
 
@@ -342,7 +343,7 @@ func TestLoad_StorageMock(t *testing.T) {
 		type key struct{}
 
 		ctrl := gomock.NewController(t)
-		s := config.NewMockStorage(ctrl)
+		s := types.NewMockStorage(ctrl)
 
 		ctx := context.WithValue(context.Background(), key{}, "marker")
 
@@ -355,7 +356,7 @@ func TestLoad_StorageMock(t *testing.T) {
 
 	t.Run("a background context is used by default", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
-		s := config.NewMockStorage(ctrl)
+		s := types.NewMockStorage(ctrl)
 
 		s.EXPECT().All(gomock.Not(gomock.Nil())).DoAndReturn(func(ctx context.Context) (map[string]any, error) {
 			assert.NoError(t, ctx.Err())
@@ -369,7 +370,7 @@ func TestLoad_StorageMock(t *testing.T) {
 
 	t.Run("a TODO context is passed to the storage", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
-		s := config.NewMockStorage(ctrl)
+		s := types.NewMockStorage(ctrl)
 
 		s.EXPECT().All(context.TODO()).Return(nil, nil)
 
@@ -379,7 +380,7 @@ func TestLoad_StorageMock(t *testing.T) {
 
 	t.Run("a canceled context is seen by the storage", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
-		s := config.NewMockStorage(ctrl)
+		s := types.NewMockStorage(ctrl)
 
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
@@ -395,8 +396,8 @@ func TestLoad_StorageMock(t *testing.T) {
 
 	t.Run("the last WithStorage option wins", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
-		first := config.NewMockStorage(ctrl)
-		second := config.NewMockStorage(ctrl)
+		first := types.NewMockStorage(ctrl)
+		second := types.NewMockStorage(ctrl)
 
 		// first has no expectation: it must not be called.
 		second.EXPECT().All(gomock.Any()).Return(map[string]any{"host": "second.host.com"}, nil)
@@ -412,7 +413,7 @@ func TestLoad_StorageMock(t *testing.T) {
 
 	t.Run("storage is not read when the config file is invalid", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
-		s := config.NewMockStorage(ctrl) // no expectation: All must not be called
+		s := types.NewMockStorage(ctrl) // no expectation: All must not be called
 
 		file := filepath.Join(t.TempDir(), "broken.json")
 		require.NoError(t, os.WriteFile(file, []byte(`{"host": "bad",`), 0644))

@@ -6,7 +6,7 @@
 
 -   **Multiple Configuration Sources**: Load settings from YAML and JSON files, environment variables, and command-line flags (primarily via `pflag`).
 -   **Structured Configuration**: Map configuration settings directly into Go structs, supporting default values defined via struct tags.
--   **Pluggable Storage**: Merge values from any backend (database, key-value store, remote service) by implementing the small `Storage` interface.
+-   **Pluggable Storage**: Merge values from any backend (database, key-value store, remote service) by implementing the small `Storage` interface. Typed storages keep a config in memory and save it to a file or another storage.
 -   **Configuration Precedence**: A well-defined hierarchy ensures that configuration values are applied consistently.
 -   **Showing the Config**: Show the loaded config as YAML or as a list of settings, each value noted with where it comes from (file, storage, environment variable, flag or default), with secrets masked.
 -   **Listing Environment Variables**: List the variables a config accepts, with the settings they set and their current values.
@@ -305,7 +305,7 @@ See [`examples/config-show`](./examples/config-show/README.md) for a complete ex
 
 ## Custom Storage
 
-Use `config.WithStorage` to load values from a source other than a file, such as a database or a key-value store. A storage implements the `config.Storage` interface:
+Use `config.WithStorage` to load values from a source other than a file, such as a database or a key-value store. A storage implements the `types.Storage` interface (`github.com/zauberhaus/config/pkg/types`):
 
 ```go
 type Storage interface {
@@ -316,7 +316,7 @@ type Storage interface {
 }
 ```
 
-`Load` calls `All()` once, with the context given with `config.WithContext` (`context.Background()` without one), and applies every entry to the configuration struct. Keys are lower-case, dot-separated field paths (e.g. `host`, `sub.name`, `sub2.name`) and values must be assignable to the target field. `Load` returns an error if `All()` fails, if a key doesn't match a field, or if a value has the wrong type. `Get`, `Set` and `Delete` are not used by `Load`; they are there so the same storage can be used to read, persist and remove individual settings.
+`Load` calls `All()` once, with the context given with `config.WithContext` (`context.Background()` without one), and applies every entry to the configuration struct. Keys are field paths with lower-case field names, indexes and map keys in brackets (e.g. `host`, `sub.name`, `tags[0]`, `labels[team]`), and values must be assignable to the target field. `Load` returns an error if `All()` fails, if a key doesn't match a field, or if a value has the wrong type. `Get`, `Set` and `Delete` are not used by `Load`; they are there so the same storage can be used to read, persist and remove individual settings.
 
 ```go
 type MyConfig struct {
@@ -364,6 +364,53 @@ func main() {
 	fmt.Println(cfg.Host) // db.example.com (environment variables and flags still take precedence)
 }
 ```
+
+
+### Typed storages
+
+The `storage` package (`github.com/zauberhaus/config/pkg/storage`) has storages that keep a typed config in memory. They implement `storage.ConfigStorage`, a `types.Storage` with two more methods:
+
+```go
+type ConfigStorage interface {
+	types.Storage
+
+	Load(ctx context.Context) error // load again, dropping unsaved changes
+	Save(ctx context.Context) error // write the config back
+}
+```
+
+`Get`, `Set` and `Delete` work on the config in memory, with the paths `lookup` uses; `Delete` sets a value to its zero value, or removes a map key. `All` returns every value of the config by path, leaving out fields tagged `env:"--"`. Nothing is written until `Save`.
+
+**File storage.** `storage.NewFileStorage` loads a config file with `config.Load` and the options, so defaults apply; the options have to find a file, e.g. with `config.WithFile`. `Save` writes the whole config back to that file, as YAML or JSON by its file type, keeping the file's mode.
+
+```go
+import "github.com/zauberhaus/config/pkg/storage"
+
+s, err := storage.NewFileStorage[*MyConfig](ctx, config.WithFile("/var/lib/my-app/settings.yaml"))
+if err != nil {
+	return err
+}
+
+if err := s.Set(ctx, "host", "db.example.com"); err != nil {
+	return err
+}
+
+err = s.Save(ctx) // writes the file
+
+// the storage as a source of another Load: its values replace the defaults
+cfg, _, err := config.Load[*MyConfig](config.WithName("my-app"), config.WithStorage(s))
+```
+
+- `Load` runs `config.Load` again, so environment variables or flags in the options end up in the config, and `Save` writes them to the file.
+- Comments and the order of keys in the file are not kept.
+
+**Config storage.** `storage.NewConfigStorage` keeps a typed config on top of any other storage: it loads the config from the storage's `All`, and `Save` sets each value of the config in the storage. Defaults are not applied.
+
+```go
+s, err := storage.NewConfigStorage[*MyConfig](ctx, backend)
+```
+
+`Save` only sets values: keys the config doesn't have any more, such as a removed map entry or list item, stay in the backing storage and come back with the next `Load`.
 
 ## License
 
