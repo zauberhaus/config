@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.8.0](https://github.com/zauberhaus/config/compare/v1.7.0...v1.8.0) (2026-12-14)
+
+
+### Features
+
+* add writable config storage ([435eaed](https://github.com/zauberhaus/config/commit/435eaed00be1edc447bf98a0a68a3866c2a9c39e))
+
+
+### Bug Fixes
+
+* CI build error ([72dc350](https://github.com/zauberhaus/config/commit/72dc35050bd623e9df3163ad814f9cfa2562f9e1))
+* nosec G304 ([f100fce](https://github.com/zauberhaus/config/commit/f100fce578d9d9f3fa65d33a39a199633556eeca))
+
 ## [1.7.0](https://github.com/zauberhaus/config/compare/v1.6.1...v1.7.0) (2026-12-11)
 
 
