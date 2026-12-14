@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,10 @@ import (
 )
 
 type FileType int
+
+// maxDetectSize is the size up to which GetFileType reads a file to detect
+// its type.
+const maxDetectSize = 1 << 20
 
 const (
 	UnknownFileType FileType = iota
@@ -66,7 +71,7 @@ func GetFileType(path string, extensions ...Extension) (FileType, error) {
 	}
 
 	// try to detect format
-	data, err := os.ReadFile(path)
+	data, err := readFile(path, info)
 	if err != nil {
 		return UnknownFileType, err
 	}
@@ -87,4 +92,41 @@ func GetFileType(path string, extensions ...Extension) (FileType, error) {
 	}
 
 	return YAML, nil
+}
+
+// readFile reads the file at path, which info describes, to detect its type:
+// at most maxDetectSize bytes, and only if it's still the file of info.
+func readFile(path string, info os.FileInfo) ([]byte, error) {
+	// opening e.g. a FIFO would block, reading a device might not end
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+
+	f, err := os.Open(path) // #nosec G304 -- the caller gives the config file, it's only read to detect its type
+	if err != nil {
+		return nil, err
+	}
+
+	defer func() { _ = f.Close() }()
+
+	// the file may have been replaced since the check
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+
+	if !os.SameFile(info, fi) {
+		return nil, fmt.Errorf("%s changed while opening it", path)
+	}
+
+	data, err := io.ReadAll(io.LimitReader(f, maxDetectSize+1))
+	if err != nil {
+		return nil, err
+	}
+
+	if len(data) > maxDetectSize {
+		return nil, fmt.Errorf("%s is too large to detect its type (more than %d bytes)", path, maxDetectSize)
+	}
+
+	return data, nil
 }

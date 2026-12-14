@@ -68,3 +68,22 @@ func noErrorAndEqual(t *testing.T, expected types.FileType, path string, extensi
 	assert.NoError(t, err)
 	assert.Equal(t, expected, ft)
 }
+
+func TestGetFileType_TooLarge(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	data := append([]byte("host: x\n# "), make([]byte, 1<<20)...)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := types.GetFileType(path)
+	assert.ErrorContains(t, err, "is too large to detect its type")
+
+	// the extension needs no detection
+	yml := path + ".yml"
+	if err := os.Rename(path, yml); err != nil {
+		t.Fatal(err)
+	}
+
+	noErrorAndEqual(t, types.YAML, yml)
+}
