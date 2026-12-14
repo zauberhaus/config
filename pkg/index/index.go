@@ -271,18 +271,16 @@ func collect(v reflect.Type, tag, path, setting []string, skip bool, d map[strin
 
 				maps.Insert(m, maps.All(tmp))
 			}
-		} else {
-			if !ma {
-				tmp, err := collect(e, tag, path, setting, skip, d)
-				if err != nil {
-					return tmp, err
-				}
+		} else if !ma {
+			tmp, err := collect(e, tag, path, setting, skip, d)
+			if err != nil {
+				return tmp, err
+			}
 
-				if len(tmp) > 0 {
-					return nil, fmt.Errorf("can't skip slice, array or map: %v", strings.Join(path, "."))
-				} else {
-					return m, nil
-				}
+			if len(tmp) > 0 {
+				return nil, fmt.Errorf("can't skip slice, array or map: %v", strings.Join(path, "."))
+			} else {
+				return m, nil
 			}
 		}
 

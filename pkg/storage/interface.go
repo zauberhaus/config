@@ -3,12 +3,11 @@
 // Zauberhaus licenses this file to you under the Apache 2.0 License.
 // See the LICENSE file in the project root for more information.
 
+//go:generate go tool mockgen --typed --write_package_comment=false -destination=storage_mock.go -source=$GOFILE -package=$GOPACKAGE
+
 // Package storage has storages for config.WithStorage that keep a typed
 // config in memory: Get, Set and Delete change it, Save writes it to where it
 // was loaded from and Load loads it again.
-
-//go:generate go tool mockgen --typed --write_package_comment=false -destination=storage_mock.go -source=$GOFILE -package=$GOPACKAGE
-
 package storage
 
 import (
