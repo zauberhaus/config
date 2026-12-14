@@ -33,6 +33,7 @@ words:
   - myhost
   - mytarget
   - newhost
+  - nosec
   - pflag
   - pflags
   - Println

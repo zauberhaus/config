@@ -17,6 +17,7 @@ import (
 	"github.com/zauberhaus/config"
 	"github.com/zauberhaus/config/pkg/flags"
 	"github.com/zauberhaus/config/pkg/index"
+	"github.com/zauberhaus/config/pkg/types"
 )
 
 type TestLoadConfig struct {
@@ -87,7 +88,7 @@ sub:
 	t.Run("load from json file in search path", func(t *testing.T) {
 		require.NoError(t, os.Chdir(tempDir))
 
-		cfg, f, err := config.Load[*TestLoadConfig](config.WithName("my-app"), config.WithExtension(".json", config.JSON), config.WithWorkingDir(true))
+		cfg, f, err := config.Load[*TestLoadConfig](config.WithName("my-app"), config.WithExtension(".json", types.JSON), config.WithWorkingDir(true))
 		require.NoError(t, err)
 		assert.NotEmpty(t, f)
 
@@ -101,7 +102,7 @@ sub:
 		// Change to a index with no config file to ensure home dir is used
 		require.NoError(t, os.Chdir(t.TempDir()))
 
-		cfg, f, err := config.Load[*TestLoadConfig](config.WithName("my-app"), config.WithExtension(".yaml", config.YAML))
+		cfg, f, err := config.Load[*TestLoadConfig](config.WithName("my-app"), config.WithExtension(".yaml", types.YAML))
 		require.NoError(t, err)
 		assert.NotEmpty(t, f)
 
@@ -123,7 +124,7 @@ sub:
 
 		cfg, f, err := config.Load[*TestLoadConfig](
 			config.WithPaths(customPathDir),
-			config.WithExtension(".yaml", config.YAML),
+			config.WithExtension(".yaml", types.YAML),
 		)
 		require.NoError(t, err)
 		assert.Equal(t, yamlFile, f)
@@ -310,7 +311,7 @@ sub:
 		require.NoError(t, flags.BindFlag(flagSet, "Port", flagSet.Lookup("port")))
 		require.NoError(t, flags.BindFlag(flagSet, "Sub.Name", flagSet.Lookup("name")))
 
-		cfg, f, err := config.Load[*TestLoadConfig](config.WithExtension(".yaml", config.YAML), config.WithFlags(flags))
+		cfg, f, err := config.Load[*TestLoadConfig](config.WithExtension(".yaml", types.YAML), config.WithFlags(flags))
 		require.NoError(t, err)
 		assert.NotEmpty(t, f)
 
@@ -428,8 +429,8 @@ sub:
 		cfg, f, err := config.Load[*TestLoadConfig](
 			config.WithName("my-app99"),
 			config.WithPaths(tempDir),
-			config.WithExtensions([]config.Extension{
-				{Name: ".conf", FileType: config.YAML},
+			config.WithExtensions([]types.Extension{
+				{Name: ".conf", FileType: types.YAML},
 			}),
 		)
 		require.NoError(t, err)
@@ -502,21 +503,22 @@ func TestGetFileType(t *testing.T) {
 	tests := []struct {
 		name     string
 		filename string
-		exts     []config.Extension
-		expected config.FileType
+		exts     []types.Extension
+		expected types.FileType
 	}{
-		{"json", "config.json", nil, config.JSON},
-		{"yaml", "config.yaml", nil, config.YAML},
-		{"yml", "config.yml", nil, config.YAML},
-		{"unknown", "config.txt", nil, config.UnknownFileType},
-		{"no extension", "config", nil, config.UnknownFileType},
-		{"custom json", "config.jso", []config.Extension{{Name: ".jso", FileType: config.JSON}}, config.JSON},
-		{"custom but not matching", "config.json", []config.Extension{{Name: ".jso", FileType: config.JSON}}, config.UnknownFileType},
+		{"json", "config.json", nil, types.JSON},
+		{"yaml", "config.yaml", nil, types.YAML},
+		{"yml", "config.yml", nil, types.YAML},
+		{"unknown", "config.txt", nil, types.UnknownFileType},
+		{"no extension", "config", nil, types.UnknownFileType},
+		{"custom json", "config.jso", []types.Extension{{Name: ".jso", FileType: types.JSON}}, types.JSON},
+		{"custom but not matching", "config.json", []types.Extension{{Name: ".jso", FileType: types.JSON}}, types.UnknownFileType},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ft := config.GetFileType(tt.filename, tt.exts...)
+			ft, err := config.GetFileType(tt.filename, tt.exts...)
+			assert.NoError(t, err)
 			assert.Equal(t, tt.expected, ft)
 		})
 	}

@@ -549,7 +549,7 @@ func TestSetEnv_WithCallback(t *testing.T) {
 	assert.Equal(t, [][2]string{
 		{"host", "APP_HOST"},
 		{"port", "APP_PORT"},
-		{"tags[TEAM]", "APP_TAGS[Team]"},
+		{"tags[team]", "APP_TAGS[Team]"},
 	}, reported)
 }
 

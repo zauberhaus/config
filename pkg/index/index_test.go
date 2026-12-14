@@ -132,6 +132,7 @@ func Test_Index(t *testing.T) {
 		{"SERVER_FLAGS", "server.flags"},
 		{"SERVER_FLAGS[xyz]", "server.flags[xyz]"},
 		{"SERVER_SETTINGS[1]_TAGS[abc]", "server.settings[1].tags[abc]"},
+		{"SERVER_SETTINGS[1]_TAGS[Team-A]", "server.settings[1].tags[team-a]"},
 		{"SERVER_API_URL", "server.apiurl"},
 		{"SERVER_VERY_LONG_NAME", "server.verylongname"},
 	}

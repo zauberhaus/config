@@ -101,12 +101,15 @@ func Split(name string) (string, []string) {
 	return braces.ReplaceAllString(name, "[]"), params
 }
 
+// Find returns the field path of name, e.g. "MEMBERS[P1]_ADDRESS" is
+// "members[p1].addr". Map keys are lower-cased: lookup matches them
+// case-sensitively and config files have them in lower case.
 func (v Index) Find(name string) (string, bool) {
 	name, params := Split(name)
 
 	if r, ok := v[name]; ok {
 		for _, p := range params {
-			r.Path = strings.Replace(r.Path, "[]", "["+p+"]", 1)
+			r.Path = strings.Replace(r.Path, "[]", "["+strings.ToLower(p)+"]", 1)
 		}
 
 		return r.Path, true
@@ -268,18 +271,16 @@ func collect(v reflect.Type, tag, path, setting []string, skip bool, d map[strin
 
 				maps.Insert(m, maps.All(tmp))
 			}
-		} else {
-			if !ma {
-				tmp, err := collect(e, tag, path, setting, skip, d)
-				if err != nil {
-					return tmp, err
-				}
+		} else if !ma {
+			tmp, err := collect(e, tag, path, setting, skip, d)
+			if err != nil {
+				return tmp, err
+			}
 
-				if len(tmp) > 0 {
-					return nil, fmt.Errorf("can't skip slice, array or map: %v", strings.Join(path, "."))
-				} else {
-					return m, nil
-				}
+			if len(tmp) > 0 {
+				return nil, fmt.Errorf("can't skip slice, array or map: %v", strings.Join(path, "."))
+			} else {
+				return m, nil
 			}
 		}
 

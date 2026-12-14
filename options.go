@@ -11,20 +11,21 @@ import (
 	"github.com/zauberhaus/config/pkg/flags"
 	"github.com/zauberhaus/config/pkg/index"
 	"github.com/zauberhaus/config/pkg/source"
+	"github.com/zauberhaus/config/pkg/types"
 	"github.com/zauberhaus/lookup"
 )
 
 type ConfigOptions struct {
 	File       string
-	FileType   FileType
-	Storage    Storage
+	FileType   types.FileType
+	Storage    types.Storage
 	Name       string
 	Paths      []string
 	Strict     bool
 	StrictFile bool
 	Index      index.Index
 	Flags      *flags.Flags
-	Extensions []Extension
+	Extensions []types.Extension
 	Replacer   map[string]string
 	Hooks      []lookup.ParserHook
 	Sources    *source.Sources
@@ -67,7 +68,7 @@ func WithFile(val string) Option {
 // WithStorage merges all values from val after the config file and before
 // environment variables. Load calls only val.All(); keys are lower-case,
 // dot-separated field paths such as "sub.name".
-func WithStorage(val Storage) Option {
+func WithStorage(val types.Storage) Option {
 	return optionFunc(func(o *ConfigOptions) {
 		o.Storage = val
 	})
@@ -120,9 +121,9 @@ func WithFlags(val *flags.Flags) Option {
 // WithExtension restricts the config file search, including $CONFIG, to a
 // single extension and file type. It replaces any earlier extension options
 // but doesn't affect a file given with WithFile.
-func WithExtension(ext string, fileType FileType) Option {
+func WithExtension(ext string, fileType types.FileType) Option {
 	return optionFunc(func(o *ConfigOptions) {
-		o.Extensions = []Extension{
+		o.Extensions = []types.Extension{
 			{
 				Name:     ext,
 				FileType: fileType,
@@ -134,7 +135,7 @@ func WithExtension(ext string, fileType FileType) Option {
 // WithExtensions sets the extensions and file types accepted by the config
 // file search, including $CONFIG. It replaces any earlier extension options
 // but doesn't affect a file given with WithFile.
-func WithExtensions(val []Extension) Option {
+func WithExtensions(val []types.Extension) Option {
 	return optionFunc(func(o *ConfigOptions) {
 		o.Extensions = val
 	})

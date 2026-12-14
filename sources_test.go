@@ -18,6 +18,7 @@ import (
 	"github.com/zauberhaus/config"
 	"github.com/zauberhaus/config/pkg/flags"
 	"github.com/zauberhaus/config/pkg/source"
+	"github.com/zauberhaus/config/pkg/types"
 	"github.com/zauberhaus/config/pkg/view"
 )
 
@@ -61,7 +62,7 @@ members:
 	require.NoError(t, fl.BindFlag(fs, "Debug", fs.Lookup("debug")))
 
 	ctrl := gomock.NewController(t)
-	storage := config.NewMockStorage(ctrl)
+	storage := types.NewMockStorage(ctrl)
 	storage.EXPECT().All(gomock.Any()).Return(map[string]any{"region": "eu"}, nil)
 
 	var src source.Sources

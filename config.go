@@ -12,8 +12,10 @@ import (
 	std_errors "errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -24,25 +26,9 @@ import (
 	"github.com/zauberhaus/config/pkg/flags"
 	"github.com/zauberhaus/config/pkg/index"
 	"github.com/zauberhaus/config/pkg/source"
+	"github.com/zauberhaus/config/pkg/types"
 	"github.com/zauberhaus/lookup"
 	"go.yaml.in/yaml/v3"
-)
-
-var (
-	extensions = []Extension{
-		{
-			Name:     ".json",
-			FileType: JSON,
-		},
-		{
-			Name:     ".yaml",
-			FileType: YAML,
-		},
-		{
-			Name:     ".yml",
-			FileType: YAML,
-		},
-	}
 )
 
 // DefaultConfigFile returns the config file Load would read with the same
@@ -125,9 +111,9 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 		}
 
 		switch o.FileType {
-		case JSON:
+		case types.JSON:
 			err = json.Unmarshal(data, cfg)
-		case YAML:
+		case types.YAML:
 			err = yaml.Unmarshal(data, cfg)
 		default:
 			return nil, o.File, fmt.Errorf("unknown file type: %s (%v)", o.File, o.FileType)
@@ -182,9 +168,9 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 				}
 
 				switch o.FileType {
-				case JSON:
+				case types.JSON:
 					err = json.Unmarshal(data, tmp)
-				case YAML:
+				case types.YAML:
 					err = yaml.Unmarshal(data, tmp)
 				default:
 					return nil, o.File, fmt.Errorf("unknown file type: %s (%v)", o.File, o.FileType)
@@ -205,10 +191,15 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 			return nil, o.File, err
 		}
 
-		for k, v := range all {
-			_, err := lookup.Set(&cfg, k, v, o.Hooks...)
+		// sorted: a list (tags) is set before its items (tags[0])
+		for _, k := range slices.Sorted(maps.Keys(all)) {
+			v, err := fit(o.Index, k, all[k])
+			if err == nil {
+				_, err = lookup.Set(&cfg, k, v, o.Hooks...)
+			}
+
 			if err != nil {
-				return nil, o.File, errors.Wrap("storage", k, v, err)
+				return nil, o.File, errors.Wrap("storage", k, all[k], err)
 			}
 
 			o.record(k, source.Source{Kind: source.Storage, Name: k})
@@ -236,6 +227,76 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 	}
 
 	return cfg, o.File, nil
+}
+
+// fit converts a list or mapping of a storage, as a file decodes it ([]any,
+// map[string]any), to the type of the field at path, through YAML, as a
+// config file would set it: a pointer to it if the field, or the item of a
+// list or map, is one. Other values, and those of paths the index doesn't
+// have, are returned as they are: lookup sets them. The error doesn't show
+// the value, which can be a secret.
+func fit(idx index.Index, path string, v any) (any, error) {
+	switch v.(type) {
+	case []any, map[string]any:
+	default:
+		return v, nil
+	}
+
+	key, _ := index.Split(strings.ToLower(path))
+
+	var (
+		item  index.Item
+		found bool
+	)
+
+	ptr := false
+
+	for _, it := range idx {
+		if it.Path == key && it.Type != nil {
+			item, found = it, true
+			ptr = it.Optional
+		}
+	}
+
+	if !found {
+		return v, nil
+	}
+
+	// an item: a pointer if the list or map holds pointers
+	if parent, ok := strings.CutSuffix(key, "[]"); ok {
+		ptr = false
+
+		for _, it := range idx {
+			if it.Path == parent && it.Type != nil {
+				t := it.Type
+				for t.Kind() == reflect.Pointer {
+					t = t.Elem()
+				}
+
+				switch t.Kind() {
+				case reflect.Slice, reflect.Array, reflect.Map:
+					ptr = t.Elem().Kind() == reflect.Pointer
+				}
+			}
+		}
+	}
+
+	p := reflect.New(item.Type)
+
+	data, err := yaml.Marshal(v)
+	if err == nil {
+		err = yaml.Unmarshal(data, p.Interface())
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("storage %s: can't set a %T to a %v", path, v, item.Type)
+	}
+
+	if ptr {
+		return p.Interface(), nil
+	}
+
+	return p.Elem().Interface(), nil
 }
 
 // record records src as the source of the setting at the field path, if
@@ -292,7 +353,7 @@ func recordFile(s *source.Sources, file string, data []byte) error {
 // YAML documents after the first one, which Load doesn't read. It decodes into
 // a throwaway value, so data must already have been unmarshalled successfully:
 // the JSON decoder doesn't check what follows the first value.
-func checkKnownFields[T any](data []byte, fileType FileType) error {
+func checkKnownFields[T any](data []byte, fileType types.FileType) error {
 	tmp := new(T)
 	if err := defaults.Set(tmp); err != nil {
 		return err
@@ -301,11 +362,11 @@ func checkKnownFields[T any](data []byte, fileType FileType) error {
 	var err error
 
 	switch fileType {
-	case JSON:
+	case types.JSON:
 		d := json.NewDecoder(bytes.NewReader(data))
 		d.DisallowUnknownFields()
 		err = d.Decode(tmp)
-	case YAML:
+	case types.YAML:
 		d := yaml.NewDecoder(bytes.NewReader(data))
 		d.KnownFields(true)
 		if err = d.Decode(tmp); err == nil {
@@ -345,9 +406,8 @@ func resolveConfigFile(o *ConfigOptions) (searched bool, err error) {
 			return false, fmt.Errorf("path traversal attempt: '%s'", o.File)
 		}
 
-		o.FileType = GetFileType(o.File, extensions...)
-
-		return false, nil
+		o.FileType, err = GetFileType(o.File, o.Extensions...)
+		return false, err
 	}
 
 	f, ft, searched, err := findConfigFile(o)
@@ -363,9 +423,9 @@ func resolveConfigFile(o *ConfigOptions) (searched bool, err error) {
 
 // findConfigFile returns the config file from $CONFIG or the first matching
 // file in the search directories, and whether it was found by searching.
-func findConfigFile(o *ConfigOptions) (string, FileType, bool, error) {
+func findConfigFile(o *ConfigOptions) (string, types.FileType, bool, error) {
 	if len(o.Extensions) == 0 {
-		o.Extensions = extensions
+		o.Extensions = types.Extensions
 	}
 
 	if o.Name == "" {
@@ -375,18 +435,18 @@ func findConfigFile(o *ConfigOptions) (string, FileType, bool, error) {
 	tmp := os.Getenv("CONFIG")
 	if tmp != "" {
 		if hasParentRef(tmp) {
-			return "", UnknownFileType, false, fmt.Errorf("path traversal attempt: '%s'", tmp)
+			return "", types.UnknownFileType, false, fmt.Errorf("path traversal attempt: '%s'", tmp)
 		}
 		fp := filepath.Clean(tmp)
 
 		name, err := filepath.Abs(fp)
 		if err != nil {
-			return "", UnknownFileType, false, fmt.Errorf("invalid path '%s': %w", fp, err)
+			return "", types.UnknownFileType, false, fmt.Errorf("invalid path '%s': %w", fp, err)
 		}
 
-		ft := GetFileType(name, o.Extensions...)
-		if ft == UnknownFileType {
-			return "", UnknownFileType, false, fmt.Errorf("unknown file type: %s", name)
+		ft, err := GetFileType(name, o.Extensions...)
+		if err != nil || ft == types.UnknownFileType {
+			return "", types.UnknownFileType, false, fmt.Errorf("unknown file type: %s", name)
 		}
 
 		return name, ft, false, nil
@@ -394,7 +454,7 @@ func findConfigFile(o *ConfigOptions) (string, FileType, bool, error) {
 
 	paths, skipped, err := searchPaths(o)
 	if err != nil {
-		return "", UnknownFileType, false, err
+		return "", types.UnknownFileType, false, err
 	}
 
 	usable := false
@@ -425,8 +485,8 @@ func findConfigFile(o *ConfigOptions) (string, FileType, bool, error) {
 				continue
 			}
 
-			ft := GetFileType(filename, o.Extensions...)
-			if ft == UnknownFileType {
+			ft, err := GetFileType(filename, o.Extensions...)
+			if err != nil || ft == types.UnknownFileType {
 				continue
 			}
 
@@ -435,10 +495,10 @@ func findConfigFile(o *ConfigOptions) (string, FileType, bool, error) {
 	}
 
 	if o.SkipPathErrors && !usable {
-		return "", UnknownFileType, false, noUsablePath(skipped)
+		return "", types.UnknownFileType, false, noUsablePath(skipped)
 	}
 
-	return "", UnknownFileType, false, nil
+	return "", types.UnknownFileType, false, nil
 }
 
 func noUsablePath(errs []error) error {
@@ -572,16 +632,6 @@ func checkConfigFile(name string, fi os.FileInfo, worldWritable bool) error {
 	return nil
 }
 
-func GetFileType(name string, ext ...Extension) FileType {
-	if len(ext) == 0 {
-		ext = extensions
-	}
-
-	for _, v := range ext {
-		if strings.HasSuffix(name, v.Name) {
-			return v.FileType
-		}
-	}
-
-	return UnknownFileType
+func GetFileType(name string, ext ...types.Extension) (types.FileType, error) {
+	return types.GetFileType(name, ext...)
 }
