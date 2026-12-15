@@ -118,13 +118,34 @@ For more advanced usage, including integration with `pflag` and `cobra`, refer t
 `Load` reads at most one config file:
 
 1.  The file given with `config.WithFile`, or else
-2.  the file named by the `CONFIG` environment variable, or else
-3.  the first file named `<name>.json`, `<name>.yaml` or `<name>.yml` found in these directories, in this order:
+2.  the file given with the `--config` flag, or else
+3.  the file named by the `<NAME>_CONFIG` environment variable, or else
+4.  the first file named `<name>.json`, `<name>.yaml` or `<name>.yml` found in these directories, in this order:
     1.  the directories given with `config.WithPaths`,
     2.  the current working directory, **only** with `config.WithWorkingDir(true)`,
     3.  the home directory.
 
-`<name>` is the name given with `config.WithName`, or `config` without one. `config.WithExtension` and `config.WithExtensions` change the accepted file extensions.
+`<name>` is the name given with `config.WithName`, or `config` without one. `config.WithExtension` and `config.WithExtensions` change the accepted file extensions. A file given with `--config` or the environment variable that exists but has another extension is detected by its content.
+
+**The environment variable** is the name in SNAKE_CASE with `_CONFIG`: `MY_APP_CONFIG` for `my-app`, `myApp` or `MY_APP`. Without `config.WithName` it's `CONFIG`. With a name, a plain `CONFIG` is ignored. `config.ConfigEnv("my-app")` returns the name.
+
+**The `--config` flag** is used if it's passed with `config.WithFlags`, bound to the field path `config`, a string flag, and set to a non-empty value on the command line. A relative path is taken from the working directory. The flag is found by the field it's bound to, not by its name, and `Load` also sets that field, so the config needs a `Config string` field:
+
+```go
+type MyConfig struct {
+	Config string `yaml:"-" json:"-" storage:"-"` // the file given with --config
+	Host   string `yaml:"host"`
+}
+
+fs.StringP("config", "c", "", "config file")
+
+fl := flags.NewFlagList(nil)
+_ = fl.BindFlag(fs, "config", fs.Lookup("config"))
+
+cfg, file, err := config.Load[*MyConfig](config.WithName("my-app"), config.WithFlags(fl))
+```
+
+The variable of the config file only selects the file: it doesn't set a field, although `MY_APP_CONFIG` would otherwise be the environment variable of a field `Config`. So the field only gets the path from `--config`, and `config.Strict` accepts the variable without a `Config` field.
 
 `config.DefaultConfigFile` takes the same options as `Load` and returns the file `Load` would read, without reading it, or `""` if the search finds none:
 
@@ -132,7 +153,7 @@ For more advanced usage, including integration with `pflag` and `cobra`, refer t
 file, err := config.DefaultConfigFile(config.WithName("my-app"))
 ```
 
-`config.ConfigPaths` returns the directories of step 3 for the same options, for example to show users where a config file can go:
+`config.ConfigPaths` returns the directories of step 4 for the same options, for example to show users where a config file can go:
 
 ```go
 dirs, err := config.ConfigPaths(config.WithPaths("/etc/my-app"))
@@ -147,7 +168,7 @@ The current working directory isn't searched by default. Otherwise a config file
 -   Paths with a `..` element (e.g. `../app.yaml`) are rejected. Dots inside a name (`app..v2.yaml`) are fine.
 -   The config file must be a regular file.
 -   A file that is writable by others (e.g. mode `0666`) is rejected, unless `config.WithWorldWritable(true)` is set. This check is skipped on Windows.
--   A file found in a search directory may be a symlink, but only to a file inside that directory. A file given with `WithFile` or `CONFIG` may point anywhere.
+-   A file found in a search directory may be a symlink, but only to a file inside that directory. A file given with `WithFile`, `--config` or `<NAME>_CONFIG` may point anywhere.
 
 ### Values in error messages
 
@@ -207,6 +228,7 @@ Environment variable names are built from the name given with `config.WithName` 
 -   `env:"--"` excludes the field and everything below it.
 -   Two fields with the same name (e.g. `Host` and a `Host` field of an `env:"-"` struct) make `Load` return an error.
 -   Slice and map elements use an index or key in brackets: `MY_APP_ENDPOINTS[0]_NAME`, `MY_APP_LABELS[team]`. Map keys are lowercased.
+-   `MY_APP_CONFIG` (`config.ConfigEnv`) is reserved for the [config file](#config-file-lookup): it doesn't set a field named `Config`. With `env.Set` directly, `env.WithIgnore` skips variables like this.
 
 ### Listing environment variables
 
@@ -381,7 +403,9 @@ type ConfigStorage interface {
 
 `Get`, `Set` and `Delete` work on the config in memory, with the paths `lookup` uses; `Delete` sets a value to its zero value, or removes a map key. `All` returns every value of the config by path, leaving out fields tagged `env:"--"`. Nothing is written until `Save`.
 
-**File storage.** `storage.NewFileStorage` loads a config file with `config.Load` and the options, so defaults apply; the options have to find a file, e.g. with `config.WithFile`. `Save` writes the whole config back to that file, as YAML or JSON by its file type, keeping the file's mode.
+**File storage.** `storage.NewFileStorage` loads a config file with `config.Load` and the options, so defaults apply. A file given with `config.WithFile` has to exist, as for `config.Load`.
+
+If the search finds no file, the storage starts with the defaults and nothing is created until `Save`. It then creates the first default file, with mode `0600`: the config name (`config.WithName`, default `config`) with the first extension (`config.WithExtension` or `config.WithExtensions`, default `.json`), in the first search directory that exists (see `config.ConfigPaths`). A file created there in the meantime isn't overwritten. `Path()` is empty until then. `Save` writes the whole config back to that file, as YAML or JSON by its file type, keeping the file's mode.
 
 ```go
 import "github.com/zauberhaus/config/pkg/storage"
@@ -402,6 +426,7 @@ cfg, _, err := config.Load[*MyConfig](config.WithName("my-app"), config.WithStor
 ```
 
 - `Load` runs `config.Load` again, so environment variables or flags in the options end up in the config, and `Save` writes them to the file.
+- `Load` checks if the file is writable or, without a file, if `Save` can create the default file. If not, `ReadOnly()` is true and `Save` returns `storage.ErrReadOnly`; `Get`, `Set` and `Delete` still work in memory.
 - Comments and the order of keys in the file are not kept.
 
 **Config storage.** `storage.NewConfigStorage` keeps a typed config on top of any other storage: it loads the config from the storage's `All`, and `Save` sets each value of the config in the storage. Defaults are not applied.
@@ -411,6 +436,23 @@ s, err := storage.NewConfigStorage[*MyConfig](ctx, backend)
 ```
 
 `Save` only sets values: keys the config doesn't have any more, such as a removed map entry or list item, stay in the backing storage and come back with the next `Load`.
+
+**Fields that aren't stored.** Tag a field with `storage:"-"` to keep it out of the config file and storages, for example a secret that only comes from an environment variable, or state that's only valid at runtime:
+
+```go
+type MyConfig struct {
+	Host     string `yaml:"host"`
+	Password string `yaml:"password" storage:"-"`
+	Runtime  struct {
+		Pid int
+	} `storage:"-"` // the whole struct
+}
+```
+
+- `config.Load` doesn't read the field from the config file or from a storage given with `config.WithStorage`, and doesn't record them as its source. It keeps its default, and environment variables and flags still set it.
+- `Save` of the file storage doesn't write it: the key is left out of the YAML or JSON file. The config storage doesn't load it from or save it to the backing storage.
+- `Set` and `Get` still change and read it in memory, and `All` still returns it (unless it's also tagged `env:"--"`).
+- The tag works anywhere in the config, also on fields of list items and map values. A type with its own `MarshalYAML`, `MarshalJSON` or `MarshalText` method is written as it marshals itself.
 
 ## License
 

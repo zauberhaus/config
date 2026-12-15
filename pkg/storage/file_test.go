@@ -53,7 +53,9 @@ func TestNewFileStorage(t *testing.T) {
 			s, err := storage.NewFileStorage[*fileConfig](t.Context(), config.WithFile(path))
 			require.NoError(t, err)
 
-			assert.Equal(t, path, s.(*storage.FileStorage[*fileConfig, fileConfig]).Path())
+			if fs, ok := s.(*storage.FileStorage[*fileConfig, fileConfig]); ok {
+				assert.Equal(t, path, fs.Path())
+			}
 
 			all, err := s.All(ctx)
 			require.NoError(t, err)
@@ -83,7 +85,10 @@ func TestNewFileStorage_Extension(t *testing.T) {
 		config.WithExtension(".conf", types.YAML),
 	)
 	require.NoError(t, err)
-	assert.Equal(t, path, s.(*storage.FileStorage[*fileConfig, fileConfig]).Path())
+
+	if fs, ok := s.(*storage.FileStorage[*fileConfig, fileConfig]); ok {
+		assert.Equal(t, path, fs.Path())
+	}
 
 	// saved as YAML
 	require.NoError(t, s.Set(context.Background(), "port", 1))
@@ -141,7 +146,7 @@ func TestFileStorage_SaveLoad(t *testing.T) {
 			s2, err := storage.NewFileStorage[*fileConfig](t.Context(), config.WithFile(path))
 			require.NoError(t, err)
 
-			for _, st := range []storage.ConfigStorage{s, s2} {
+			for _, st := range []storage.ConfigStorage[*fileConfig, fileConfig]{s, s2} {
 				all, err := st.All(ctx)
 				require.NoError(t, err)
 
@@ -211,14 +216,149 @@ func TestFileStorage_SaveError(t *testing.T) {
 }
 
 func TestNewFileStorage_Errors(t *testing.T) {
-	_, err := storage.NewFileStorage[*fileConfig](t.Context(), config.WithFile(filepath.Join(t.TempDir(), "missing.yaml")))
-	require.ErrorIs(t, err, os.ErrNotExist)
+	dir := t.TempDir()
+
+	// a file given with config.WithFile has to exist: it isn't created
+	for _, name := range []string{"config.yaml", "config.json", "config.toml", filepath.Join("missing", "config.yaml")} {
+		path := filepath.Join(dir, name)
+
+		_, err := storage.NewFileStorage[*fileConfig](t.Context(), config.WithFile(path))
+		require.ErrorIs(t, err, os.ErrNotExist, name)
+		assert.NoFileExists(t, path)
+	}
+
+	t.Chdir(dir)
+	_, err := storage.NewFileStorage[*fileConfig](t.Context(), config.WithFile("sub/../config.yaml"))
+	require.ErrorContains(t, err, "path traversal")
 
 	_, err = storage.NewFileStorage[*fileConfig](t.Context(), config.WithFile(write(t, "config.yaml", "port: [\n")))
 	require.Error(t, err)
+}
 
-	_, err = storage.NewFileStorage[*fileConfig](t.Context(), config.WithPaths(t.TempDir()), config.WithName("none"))
-	require.Error(t, err)
+// Without a config file, the storage has the defaults and Save creates the
+// first default file.
+func TestFileStorage_DefaultFile(t *testing.T) {
+	tests := map[string]struct {
+		options  []config.Option
+		file     string
+		expected string
+	}{
+		"json": {
+			file:     "app.json",
+			expected: "{\n  \"host\": \"localhost\",\n  \"port\": 9000\n}\n",
+		},
+		"extension": {
+			options:  []config.Option{config.WithExtension(".yml", types.YAML)},
+			file:     "app.yml",
+			expected: "host: localhost\nport: 9000\n",
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			dir := t.TempDir()
+			t.Setenv("HOME", t.TempDir())
+
+			// the first directory doesn't exist
+			options := append([]config.Option{
+				config.WithPaths(filepath.Join(dir, "missing"), dir),
+				config.WithName("app"),
+			}, tt.options...)
+
+			s, err := storage.NewFileStorage[*fileConfig](ctx, options...)
+			require.NoError(t, err)
+
+			fs := s.(*storage.FileStorage[*fileConfig, fileConfig])
+			assert.Empty(t, fs.Path())
+
+			all, err := s.All(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, map[string]any{"host": "localhost", "port": 8080}, all)
+
+			require.NoError(t, s.Set(ctx, "port", 9000))
+			require.NoError(t, s.Save(ctx))
+
+			path := filepath.Join(dir, tt.file)
+			assert.Equal(t, path, fs.Path())
+
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, tt.expected, string(data))
+
+			if runtime.GOOS != "windows" {
+				fi, err := os.Stat(path)
+				require.NoError(t, err)
+				assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
+			}
+
+			// saved again to the same file, found by a new storage
+			require.NoError(t, s.Set(ctx, "host", "h"))
+			require.NoError(t, s.Save(ctx))
+
+			s2, err := storage.NewFileStorage[*fileConfig](ctx, options...)
+			require.NoError(t, err)
+
+			all, err = s2.All(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, map[string]any{"host": "h", "port": 9000}, all)
+		})
+	}
+}
+
+func TestFileStorage_DefaultFileErrors(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	t.Setenv("HOME", filepath.Join(dir, "home")) // doesn't exist
+
+	// a file created since Load isn't overwritten
+	s, err := storage.NewFileStorage[*fileConfig](ctx, config.WithPaths(dir), config.WithName("app"))
+	require.NoError(t, err)
+
+	path := filepath.Join(dir, "app.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"host": "other"}`), 0o600))
+	require.ErrorIs(t, s.Save(ctx), os.ErrExist)
+
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"host": "other"}`, string(data))
+
+	// no search directory exists: read-only
+	s, err = storage.NewFileStorage[*fileConfig](ctx, config.WithPaths(filepath.Join(dir, "missing")), config.WithName("app"))
+	require.NoError(t, err)
+	assert.True(t, s.(*storage.FileStorage[*fileConfig, fileConfig]).ReadOnly())
+
+	err = s.Save(ctx)
+	require.ErrorIs(t, err, storage.ErrReadOnly)
+	require.ErrorContains(t, err, "no directory to create the config file app.json in")
+}
+
+// Without a file, the default file has to be creatable.
+func TestFileStorage_DefaultFileReadOnly(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("needs unix permissions without root")
+	}
+
+	ctx := t.Context()
+	dir := t.TempDir()
+	t.Setenv("HOME", filepath.Join(dir, "home")) // doesn't exist
+
+	require.NoError(t, os.Chmod(dir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+	s, err := storage.NewFileStorage[*fileConfig](ctx, config.WithPaths(dir), config.WithName("app"))
+	require.NoError(t, err)
+	assert.True(t, s.(*storage.FileStorage[*fileConfig, fileConfig]).ReadOnly())
+
+	err = s.Save(ctx)
+	require.ErrorIs(t, err, storage.ErrReadOnly)
+	require.ErrorContains(t, err, "can't create "+filepath.Join(dir, "app.json"))
+
+	// checked again by Load
+	require.NoError(t, os.Chmod(dir, 0o700))
+	require.NoError(t, s.Load(ctx))
+	assert.False(t, s.(*storage.FileStorage[*fileConfig, fileConfig]).ReadOnly())
+	require.NoError(t, s.Save(ctx))
 }
 
 func TestFileStorage_Errors(t *testing.T) {
@@ -243,4 +383,53 @@ func TestFileStorage_Errors(t *testing.T) {
 	require.Error(t, err)
 	require.Error(t, s.Set(ctx, "missing", 1))
 	require.Error(t, s.Set(ctx, "port", "x"))
+}
+
+func TestFileStorage_ReadOnly(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("needs unix permissions without root")
+	}
+
+	ctx := t.Context()
+	path := write(t, "config.yaml", "host: h\n")
+	require.NoError(t, os.Chmod(path, 0o400))
+
+	s, err := storage.NewFileStorage[*fileConfig](ctx, config.WithFile(path))
+	require.NoError(t, err)
+
+	fs := s.(*storage.FileStorage[*fileConfig, fileConfig])
+	assert.True(t, fs.ReadOnly())
+
+	// changes in memory still work, Save doesn't
+	require.NoError(t, s.Set(ctx, "port", 9000))
+	require.ErrorIs(t, s.Save(ctx), storage.ErrReadOnly)
+
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "host: h\n", string(data))
+
+	// checked again by Load
+	require.NoError(t, os.Chmod(path, 0o600))
+	require.NoError(t, s.Load(ctx))
+	assert.False(t, fs.ReadOnly())
+	require.NoError(t, s.Save(ctx))
+}
+
+func TestFileStorage_NotReadOnly(t *testing.T) {
+	path := write(t, "config.yaml", "host: h\n")
+
+	s, err := storage.NewFileStorage[*fileConfig](t.Context(), config.WithFile(path))
+	require.NoError(t, err)
+	assert.False(t, s.(*storage.FileStorage[*fileConfig, fileConfig]).ReadOnly())
+
+	// no file yet: the check leaves no file behind
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	s, err = storage.NewFileStorage[*fileConfig](t.Context(), config.WithPaths(dir), config.WithName("app"))
+	require.NoError(t, err)
+	assert.False(t, s.(*storage.FileStorage[*fileConfig, fileConfig]).ReadOnly())
+
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Empty(t, entries)
 }

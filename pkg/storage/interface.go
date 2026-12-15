@@ -18,7 +18,7 @@ import (
 
 // ConfigStorage is a types.Storage that keeps its values in a typed config
 // until they are saved.
-type ConfigStorage interface {
+type ConfigStorage[P ~*T, T any] interface {
 	types.Storage
 
 	// Load loads the config again and drops the changes that aren't saved.
@@ -26,4 +26,8 @@ type ConfigStorage interface {
 	Load(ctx context.Context) error
 	// Save writes the config to where it was loaded from.
 	Save(ctx context.Context) error
+
+	Config() P
+
+	ReadOnly() bool
 }

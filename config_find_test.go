@@ -344,10 +344,29 @@ func TestDefaultConfigFile(t *testing.T) {
 		assert.Empty(t, got)
 	})
 
+	t.Run("--config wins over CONFIG", func(t *testing.T) {
+		dir, _ := setup(t)
+		other := filepath.Join(t.TempDir(), "other.json")
+		t.Setenv("DEFAULT_TEST_CONFIG", other)
+
+		flagFile := writeConfig(t, "flag.yaml", "flag")
+
+		got, err := config.DefaultConfigFile(config.WithName("default-test"), config.WithPaths(dir),
+			config.WithFlags(configFlag(t, flagFile, true)))
+		require.NoError(t, err)
+		assert.Equal(t, flagFile, got)
+
+		// without the flag being set, CONFIG is used again
+		got, err = config.DefaultConfigFile(config.WithName("default-test"), config.WithPaths(dir),
+			config.WithFlags(configFlag(t, "", false)))
+		require.NoError(t, err)
+		assert.Equal(t, other, got)
+	})
+
 	t.Run("CONFIG wins over the search", func(t *testing.T) {
 		dir, _ := setup(t)
 		other := filepath.Join(t.TempDir(), "other.json")
-		t.Setenv("CONFIG", other)
+		t.Setenv("DEFAULT_TEST_CONFIG", other)
 
 		got, err := config.DefaultConfigFile(config.WithName("default-test"), config.WithPaths(dir))
 		require.NoError(t, err)

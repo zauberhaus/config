@@ -57,7 +57,7 @@ func WithParserHooks(hooks ...lookup.ParserHook) Option {
 }
 
 // WithFile sets the config file to load and disables the search for one,
-// including $CONFIG. The type is taken from the extension (.json, .yaml or
+// including the --config flag and the <NAME>_CONFIG variable. The type is taken from the extension (.json, .yaml or
 // .yml) and a path with a ".." element is rejected.
 func WithFile(val string) Option {
 	return optionFunc(func(o *ConfigOptions) {
@@ -118,8 +118,8 @@ func WithFlags(val *flags.Flags) Option {
 	})
 }
 
-// WithExtension restricts the config file search, including $CONFIG, to a
-// single extension and file type. It replaces any earlier extension options
+// WithExtension restricts the config file search, including the --config
+// flag and the <NAME>_CONFIG variable, to a single extension and file type. It replaces any earlier extension options
 // but doesn't affect a file given with WithFile.
 func WithExtension(ext string, fileType types.FileType) Option {
 	return optionFunc(func(o *ConfigOptions) {
@@ -133,7 +133,8 @@ func WithExtension(ext string, fileType types.FileType) Option {
 }
 
 // WithExtensions sets the extensions and file types accepted by the config
-// file search, including $CONFIG. It replaces any earlier extension options
+// file search, including the --config flag and the <NAME>_CONFIG variable. It
+// replaces any earlier extension options
 // but doesn't affect a file given with WithFile.
 func WithExtensions(val []types.Extension) Option {
 	return optionFunc(func(o *ConfigOptions) {
@@ -185,7 +186,7 @@ var StrictFile Option = optionFunc(func(o *ConfigOptions) {
 // home directory if $HOME isn't set, instead of failing. Load then only fails
 // if none of the directories can be read. Without it, directories that can't
 // be read are ignored too, even if that is all of them. It doesn't affect a
-// file given with WithFile or $CONFIG, nor the checks on a file that is found.
+// file given with WithFile, --config or <NAME>_CONFIG, nor the checks on a file that is found.
 var SkipPathErrors Option = optionFunc(func(o *ConfigOptions) {
 	o.SkipPathErrors = true
 })

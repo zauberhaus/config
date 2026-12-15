@@ -7,8 +7,11 @@ package storage
 
 import (
 	"context"
+	"maps"
+	"reflect"
 	"sync"
 
+	"github.com/zauberhaus/config/pkg/index"
 	"github.com/zauberhaus/config/pkg/types"
 	"github.com/zauberhaus/lookup"
 	"github.com/zauberhaus/lookup/pkg/values"
@@ -22,8 +25,9 @@ type configStorage[P ~*T, T any] struct {
 }
 
 // NewConfigStorage loads a config of type T from the values of st. Defaults
-// aren't applied: a value st doesn't have is the zero value.
-func NewConfigStorage[P ~*T, T any](ctx context.Context, st types.Storage) (ConfigStorage, error) {
+// aren't applied: a value st doesn't have is the zero value. Fields with the
+// tag storage:"-" aren't loaded from st or saved to it.
+func NewConfigStorage[P ~*T, T any](ctx context.Context, st types.Storage) (ConfigStorage[P, T], error) {
 	s := &configStorage[P, T]{st: st}
 
 	if err := s.Load(ctx); err != nil {
@@ -31,6 +35,10 @@ func NewConfigStorage[P ~*T, T any](ctx context.Context, st types.Storage) (Conf
 	}
 
 	return s, nil
+}
+
+func (s *configStorage[P, T]) ReadOnly() bool {
+	return false
 }
 
 // All returns the values of the config by path, as values.Marshal returns
@@ -97,6 +105,8 @@ func (s *configStorage[P, T]) Load(ctx context.Context) error {
 		return err
 	}
 
+	maps.DeleteFunc(all, func(k string, _ any) bool { return index.IsUnstored(reflect.TypeFor[T](), k) })
+
 	cfg := P(new(T))
 	if err := values.Unmarshal(all, cfg); err != nil {
 		return err
@@ -119,6 +129,10 @@ func (s *configStorage[P, T]) Save(ctx context.Context) error {
 	}
 
 	for k, v := range all {
+		if index.IsUnstored(reflect.TypeFor[T](), k) {
+			continue
+		}
+
 		err := s.st.Set(ctx, k, v)
 		if err != nil {
 			return err

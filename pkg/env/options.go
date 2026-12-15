@@ -20,6 +20,7 @@ type EnvOptions struct {
 	Hooks    []lookup.ParserHook
 	Mask     func(setting, value string) string
 	Callback func(path, name string)
+	Ignore   []string
 }
 
 type Option interface {
@@ -99,6 +100,16 @@ func WithReplacer(val map[string]string) Option {
 func WithMask(f func(setting, value string) string) Option {
 	return optionFunc(func(o *EnvOptions) {
 		o.Mask = f
+	})
+}
+
+// WithIgnore makes Set skip the environment variables with these full
+// names, prefix included, e.g. MY_APP_CONFIG, the variable Load reads the
+// config file from: they neither set a field nor fail in strict mode. It adds
+// to the names of an earlier WithIgnore and has no effect on List and Values.
+func WithIgnore(names ...string) Option {
+	return optionFunc(func(o *EnvOptions) {
+		o.Ignore = append(o.Ignore, names...)
 	})
 }
 

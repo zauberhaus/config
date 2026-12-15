@@ -646,3 +646,84 @@ func TestIndex_SettingKey(t *testing.T) {
 		assert.False(t, ok, path)
 	}
 }
+
+type Embedded struct {
+	Value string `yaml:"value" storage:"-"`
+}
+
+func TestIndex_Unstored(t *testing.T) {
+	type sink struct {
+		Type  string `yaml:"type"`
+		Token string `yaml:"token" storage:"-"`
+	}
+
+	type cfg struct {
+		Host   string `yaml:"host"`
+		Secret string `storage:"-"`
+		DB     struct {
+			User string `yaml:"user"`
+		} `yaml:"db" storage:"-"`
+		Sinks   []sink          `yaml:"sinks"`
+		Members map[string]sink `yaml:"members"`
+		Hidden  string          `env:"--" storage:"-"`
+		Inline  struct {
+			Key string `yaml:"key" storage:"-"`
+		} `yaml:",inline"`
+		Embedded
+	}
+
+	typ := reflect.TypeFor[cfg]()
+
+	for path, want := range map[string]bool{
+		"host":              false,
+		"secret":            true,
+		"db":                true,
+		"db.user":           true,
+		"dbx":               false,
+		"sinks":             false,
+		"sinks[0].type":     false,
+		"sinks[0].token":    true,
+		"members[M1].token": true,
+		"members[m1].type":  false,
+		"hidden":            true,
+		"Inline.Key":        true,
+		"embedded":          false,
+		"value":             true,
+		"embedded.value":    true,
+		"labels[a.b]":       false,
+	} {
+		assert.Equal(t, want, index.IsUnstored(typ, path), path)
+	}
+
+	for key, want := range map[string]bool{
+		"host":             false,
+		"secret":           true,
+		"secretx":          false,
+		"db":               true,
+		"db.user":          true,
+		"sinks[0].type":    false,
+		"sinks[0].token":   true,
+		"sinks[0].tokenx":  false,
+		"members.m1.token": true,
+		"members.m1.type":  false,
+		"key":              true,
+		"value":            false, // yaml doesn't inline an embedded struct without ",inline"
+		"embedded.value":   true,
+		"hidden":           true,
+		"-":                false,
+		"unknown.x":        false,
+	} {
+		assert.Equal(t, want, index.IsUnstoredSetting(typ, key), key)
+	}
+
+	assert.True(t, index.HasUnstored(reflect.TypeFor[*cfg]()))
+	assert.True(t, index.HasUnstored(reflect.TypeFor[map[string][]sink]()))
+	assert.False(t, index.HasUnstored(reflect.TypeFor[struct{ A string }]()))
+
+	type node struct {
+		Next *node
+		Name string
+	}
+
+	assert.False(t, index.HasUnstored(reflect.TypeFor[node]()))
+}

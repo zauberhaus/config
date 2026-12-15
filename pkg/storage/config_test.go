@@ -65,7 +65,7 @@ var memValues = map[string]any{
 	"labels[team]": "core",
 }
 
-func newConfigStorage(t *testing.T, st *memStorage) storage.ConfigStorage {
+func newConfigStorage(t *testing.T, st *memStorage) storage.ConfigStorage[*fileConfig, fileConfig] {
 	t.Helper()
 
 	s, err := storage.NewConfigStorage[*fileConfig](t.Context(), st)
