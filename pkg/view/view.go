@@ -23,7 +23,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/creasty/defaults"
+	"github.com/zauberhaus/config/pkg/defaults"
 	"github.com/zauberhaus/config/pkg/source"
 	"go.yaml.in/yaml/v3"
 )
@@ -49,6 +49,7 @@ type Option func(*options)
 
 type options struct {
 	defaults bool
+	setter   defaults.Defaults
 	sources  *source.Sources
 }
 
@@ -63,12 +64,15 @@ func WithSources(s *source.Sources) Option {
 	}
 }
 
-// WithDefaults marks the settings that have the value of their default tag
-// (`default:"..."`, as Load sets it) with the comment "default". A setting
-// given with the same value as its default is marked too.
-func WithDefaults() Option {
+// WithDefaults marks the settings that have their default value with the
+// comment "default": that of their default tag (`default:"..."`), then of
+// setter if it isn't nil, as Load sets them with config.WithDefaults. Pass
+// Load the same setter. A setting given with the same value as its default is
+// marked too.
+func WithDefaults(setter defaults.Defaults) Option {
 	return func(o *options) {
 		o.defaults = true
+		o.setter = setter
 	}
 }
 
@@ -86,7 +90,7 @@ func New(cfg any, opts ...Option) (*View, error) {
 	}
 
 	if o.defaults {
-		d, err := defaultsOf(cfg)
+		d, err := defaultsOf(cfg, o.setter)
 		if err != nil {
 			return nil, err
 		}
@@ -451,8 +455,8 @@ func encode(v any) (*yaml.Node, error) {
 }
 
 // defaultsOf is the YAML of a config of the type of cfg with only its
-// defaults set; nil if cfg isn't a struct.
-func defaultsOf(cfg any) (*yaml.Node, error) {
+// defaults set, by its default tags and setter; nil if cfg isn't a struct.
+func defaultsOf(cfg any, setter defaults.Defaults) (*yaml.Node, error) {
 	t := reflect.TypeOf(cfg)
 	for t != nil && t.Kind() == reflect.Pointer {
 		t = t.Elem()
@@ -463,7 +467,7 @@ func defaultsOf(cfg any) (*yaml.Node, error) {
 	}
 
 	d := reflect.New(t).Interface()
-	if err := defaults.Set(d); err != nil {
+	if err := defaults.Set(d, setter); err != nil {
 		return nil, err
 	}
 

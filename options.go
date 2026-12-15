@@ -8,6 +8,7 @@ package config
 import (
 	"context"
 
+	"github.com/zauberhaus/config/pkg/defaults"
 	"github.com/zauberhaus/config/pkg/flags"
 	"github.com/zauberhaus/config/pkg/index"
 	"github.com/zauberhaus/config/pkg/source"
@@ -29,6 +30,7 @@ type ConfigOptions struct {
 	Replacer   map[string]string
 	Hooks      []lookup.ParserHook
 	Sources    *source.Sources
+	Defaults   defaults.Defaults
 
 	WorkingDir     bool
 	WorldWritable  bool
@@ -198,5 +200,15 @@ var SkipPathErrors Option = optionFunc(func(o *ConfigOptions) {
 func WithSources(s *source.Sources) Option {
 	return optionFunc(func(o *ConfigOptions) {
 		o.Sources = s
+	})
+}
+
+// WithDefaults sets defaults that a default tag can't express: s gets the
+// pointer to the config after its default tags are applied, before the config
+// file, storages, environment variables and flags. Load can call s more than
+// once, each time on a new config, so it must not have side effects.
+func WithDefaults(s defaults.Defaults) Option {
+	return optionFunc(func(o *ConfigOptions) {
+		o.Defaults = s
 	})
 }

@@ -20,7 +20,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/creasty/defaults"
+	"github.com/zauberhaus/config/pkg/defaults"
 	"github.com/zauberhaus/config/pkg/env"
 	"github.com/zauberhaus/config/pkg/errors"
 	"github.com/zauberhaus/config/pkg/flags"
@@ -83,7 +83,7 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 	np := *new(T)
 	cfg := &np
 
-	err = defaults.Set(cfg)
+	err = defaults.Set(cfg, o.Defaults)
 	if err != nil {
 		return nil, "", err
 	}
@@ -154,7 +154,7 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 
 			// set defaults and reload config file
 			if len(changed) > 0 {
-				tmp, err := newConfig[T](changed)
+				tmp, err := newConfig[T](o.Defaults, changed...)
 				if err != nil {
 					return nil, "", err
 				}
@@ -177,7 +177,7 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 		}
 
 		// fields with the tag storage:"-" keep their defaults
-		ref, err := newConfig[T](changed)
+		ref, err := newConfig[T](o.Defaults, changed...)
 		if err != nil {
 			return nil, "", err
 		}
@@ -237,10 +237,10 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 
 // newConfig is a config with the defaults and the struct pointers at the
 // paths created.
-func newConfig[T any](created []string) (*T, error) {
+func newConfig[T any](setter defaults.Defaults, created ...string) (*T, error) {
 	cfg := new(T)
 
-	if err := defaults.Set(cfg); err != nil {
+	if err := defaults.Set(cfg, setter); err != nil {
 		return nil, err
 	}
 
@@ -380,7 +380,7 @@ func recordFile(s *source.Sources, t reflect.Type, file string, data []byte) err
 // the JSON decoder doesn't check what follows the first value.
 func checkKnownFields[T any](data []byte, fileType types.FileType) error {
 	tmp := new(T)
-	if err := defaults.Set(tmp); err != nil {
+	if err := defaults.Set(tmp, nil); err != nil {
 		return err
 	}
 

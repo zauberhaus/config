@@ -68,7 +68,8 @@ func (s *Sources) Set(key string, src Source) {
 }
 
 // Get is the source of the setting key: the one recorded for it, else for
-// the nearest setting above it.
+// the nearest setting above it. false means no source set it: it has its
+// default (of a default tag or config.WithDefaults), or its zero value.
 func (s *Sources) Get(key string) (Source, bool) {
 	for k := key; ; {
 		if src, ok := s.m[k]; ok {

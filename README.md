@@ -5,7 +5,7 @@
 ## Features
 
 -   **Multiple Configuration Sources**: Load settings from YAML and JSON files, environment variables, and command-line flags (primarily via `pflag`).
--   **Structured Configuration**: Map configuration settings directly into Go structs, supporting default values defined via struct tags.
+-   **Structured Configuration**: Map configuration settings directly into Go structs, supporting default values defined via struct tags or set by a function.
 -   **Pluggable Storage**: Merge values from any backend (database, key-value store, remote service) by implementing the small `Storage` interface. Typed storages keep a config in memory and save it to a file or another storage.
 -   **Configuration Precedence**: A well-defined hierarchy ensures that configuration values are applied consistently.
 -   **Showing the Config**: Show the loaded config as YAML or as a list of settings, each value noted with where it comes from (file, storage, environment variable, flag or default), with secrets masked.
@@ -191,7 +191,7 @@ cfg, file, err := config.Load[*Config](config.WithName("my-app"), config.StrictF
 
 When multiple configuration sources are defined, `config` resolves values based on a strict order of precedence, from lowest to highest:
 
-1.  **Default values in the struct**: Values specified using the `default:"value"` struct tag. An invalid default (e.g. `default:"abc"` on an `int`) makes `Load` return an error.
+1.  **Default values in the struct**: Values specified using the `default:"value"` struct tag, then those set by the function passed with [`config.WithDefaults`](#computed-defaults). An invalid default (e.g. `default:"abc"` on an `int`) makes `Load` return an error.
 2.  **Configuration files**: Settings loaded from YAML or JSON files (e.g., `config.yaml`, `app.json`).
 3.  **Storage**: Values returned by a custom [`Storage`](#custom-storage) passed with `config.WithStorage`.
 4.  **Environment variables**: Values provided via environment variables (e.g., `MY_APP_HOST`, `MY_APP_PORT`).
@@ -200,6 +200,37 @@ When multiple configuration sources are defined, `config` resolves values based 
 This order ensures that command-line flags always override environment variables, which in turn override storage and configuration file settings, and finally, struct defaults provide a baseline.
 
 To find out which source a setting finally came from, pass `config.WithSources`; see [Showing the config](#showing-the-config).
+
+### Computed defaults
+
+For defaults a `default` tag can't express (one derived from another setting, a slice of structs, a value known only at run time), pass a function with `config.WithDefaults`. It gets the pointer to the config after the `default` tags are applied, so it can read them, and before the config file, storage, environment variables and flags, which override what it sets:
+
+```go
+type MyConfig struct {
+	Host string `default:"localhost"`
+	URL  string
+	Dir  string
+}
+
+cfg, _, err := config.Load[*MyConfig](
+	config.WithName("my-app"),
+	config.WithDefaults(func(p any) error {
+		c := p.(*MyConfig)
+		c.URL = "http://" + c.Host
+
+		dir, err := os.UserCacheDir()
+		if err != nil {
+			return err
+		}
+
+		c.Dir = filepath.Join(dir, "my-app")
+
+		return nil
+	}),
+)
+```
+
+An error it returns is returned by `Load`. `Load` can call it more than once, each time on a new config, so it must not have side effects. Fields tagged `storage:"-"` keep the value it sets. Like `default` tags, the settings it sets have no source in `config.WithSources`; pass the same function to `view.WithDefaults` to mark them as defaults when [showing the config](#showing-the-config).
 
 ### Callbacks
 
@@ -311,7 +342,7 @@ data, err := v.YAML()
 list := v.Settings() // []view.Setting{{Key: "host", Value: "example.com", Note: "file"}, ...}
 ```
 
-The comments are aligned in one column (lines longer than `view.MaxCommentColumn` keep theirs after one space). A value no source set is noted `default`, or `not set` if it is null, `""` or empty. When more than one source sets a setting, the last one applied wins, as in [Configuration Precedence](#configuration-precedence); a whole list set by a variable (`MY_APP_TAGS=a,b`) replaces the items the file set. An empty mapping in the file (`p2: {}`) doesn't count as setting what is below it. `source.Sources` can also be read directly: `src.Get("log.level")` returns the source of a setting, `src.Keys()` all the settings recorded. Without sources, `view.WithDefaults()` marks the values equal to their `default` tag instead.
+The comments are aligned in one column (lines longer than `view.MaxCommentColumn` keep theirs after one space). A value no source set is noted `default`, or `not set` if it is null, `""` or empty. When more than one source sets a setting, the last one applied wins, as in [Configuration Precedence](#configuration-precedence); a whole list set by a variable (`MY_APP_TAGS=a,b`) replaces the items the file set. An empty mapping in the file (`p2: {}`) doesn't count as setting what is below it. `source.Sources` can also be read directly: `src.Get("log.level")` returns the source of a setting, `src.Keys()` all the settings recorded. Without sources, `view.WithDefaults(setter)` marks the values equal to their default instead: that of the `default` tag, then of `setter` (pass the one given to `config.WithDefaults`, or `nil`).
 
 Rules of the application go on top. Settings are named by their YAML keys; `*` stands for every key of a mapping or item of a list, and list items can be given as `sinks.0` or `sinks[0]`:
 
