@@ -57,18 +57,22 @@ func (f *Flag) Value() any {
 	return val
 }
 
+func (f *Flag) Type() FlagType {
+	return FlagType(f.flag.Value.Type())
+}
+
 func (f *Flag) Changed() bool {
 	return f.flag.Changed
 }
 
 type Flags struct {
-	flags map[string]Flag
+	flags map[string]*Flag
 	dict  index.Index
 }
 
 func NewFlagList(dict index.Index) *Flags {
 	return &Flags{
-		flags: map[string]Flag{},
+		flags: map[string]*Flag{},
 		dict:  dict,
 	}
 }
@@ -77,8 +81,16 @@ func (f *Flags) Index() index.Index {
 	return f.dict
 }
 
-func (f *Flags) Flags() map[string]Flag {
+func (f *Flags) Flags() map[string]*Flag {
 	return f.flags
+}
+
+func (f *Flags) Flag(key string) *Flag {
+	if flag, ok := f.flags[key]; ok {
+		return flag
+	}
+
+	return nil
 }
 
 func (f *Flags) BindCmdFlag(cmd *cobra.Command, target string, source string) error {
@@ -125,7 +137,7 @@ func (f *Flags) BindCmdFlagFunc(cmd *cobra.Command, target string, source string
 		target = strings.ToLower(target)
 	}
 
-	f.flags[target] = Flag{
+	f.flags[target] = &Flag{
 		fs:         fs,
 		flag:       flag,
 		parent:     parent,
@@ -187,7 +199,7 @@ func (f *Flags) BindCmdFlags(cmd *cobra.Command) error {
 				return
 			}
 
-			f.flags[item.Path] = Flag{
+			f.flags[item.Path] = &Flag{
 				fs:         s.fs,
 				flag:       flag,
 				parent:     cmd.Use,
@@ -273,7 +285,7 @@ func (f *Flags) BindFlagFunc(fs *pflag.FlagSet, target string, flag *pflag.Flag,
 	}
 
 	target = strings.ToLower(target)
-	f.flags[target] = Flag{
+	f.flags[target] = &Flag{
 		fs:   fs,
 		flag: flag,
 		get:  get,
@@ -287,48 +299,48 @@ func (f *Flag) getValue() (any, error) {
 		return f.get(f.flag.Value)
 	}
 
-	switch f.flag.Value.Type() {
-	case "string":
+	switch FlagType(f.flag.Value.Type()) {
+	case String:
 		return f.fs.GetString(f.flag.Name)
-	case "bool":
+	case Bool:
 		return f.fs.GetBool(f.flag.Name)
-	case "int":
+	case Int:
 		return f.fs.GetInt(f.flag.Name)
-	case "stringSlice":
+	case StringSlice:
 		return f.fs.GetStringSlice(f.flag.Name)
-	case "boolSlice":
+	case BoolSlice:
 		return f.fs.GetBoolSlice(f.flag.Name)
-	case "intSlice":
+	case IntSlice:
 		return f.fs.GetIntSlice(f.flag.Name)
-	case "durationSlice":
+	case DurationSlice:
 		return f.fs.GetDurationSlice(f.flag.Name)
-	case "ipSlice":
+	case IpSlice:
 		return f.fs.GetIPSlice(f.flag.Name)
-	case "int8":
+	case Int8:
 		return f.fs.GetInt8(f.flag.Name)
-	case "int16":
+	case Int16:
 		return f.fs.GetInt16(f.flag.Name)
-	case "int32":
+	case Int32:
 		return f.fs.GetInt32(f.flag.Name)
-	case "int64":
+	case Int64:
 		return f.fs.GetInt64(f.flag.Name)
-	case "uint":
+	case Uint:
 		return f.fs.GetUint(f.flag.Name)
-	case "uint8":
+	case Uint8:
 		return f.fs.GetUint8(f.flag.Name)
-	case "uint16":
+	case Uint16:
 		return f.fs.GetUint16(f.flag.Name)
-	case "uint32":
+	case Uint32:
 		return f.fs.GetUint32(f.flag.Name)
-	case "uint64":
+	case Uint64:
 		return f.fs.GetUint64(f.flag.Name)
-	case "float32":
+	case Float32:
 		return f.fs.GetFloat32(f.flag.Name)
-	case "float64":
+	case Float64:
 		return f.fs.GetFloat64(f.flag.Name)
-	case "duration":
+	case Duration:
 		return f.fs.GetDuration(f.flag.Name)
-	case "ip":
+	case Ip:
 		return f.fs.GetIP(f.flag.Name)
 	default:
 		if v := valueOf(f.flag.Value, f.typ); v != nil {

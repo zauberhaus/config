@@ -65,7 +65,7 @@ func TestView_Rules(t *testing.T) {
 	c.Log.Level = "info"
 	c.Log.Sinks = []sink{{Type: "splunk", URL: "https://s", Token: "secret"}, {Type: "http", Token: "env:TOKEN"}}
 
-	v, err := view.New(c, view.WithDefaults())
+	v, err := view.New(c, view.WithDefaults(nil))
 	require.NoError(t, err)
 
 	v.Remove("old", "members.*.name")
@@ -136,13 +136,31 @@ func TestView_DefaultsNotMarkedWhenChanged(t *testing.T) {
 	c := &testConfig{Inbound: ":9000"}
 	c.Log.Level = "info"
 
-	v, err := view.New(c, view.WithDefaults())
+	v, err := view.New(c, view.WithDefaults(nil))
 	require.NoError(t, err)
 
 	got := settings(v)
 	assert.Empty(t, got["inbound"].Note)
 	assert.Equal(t, "default", got["log.level"].Note)
 	assert.Empty(t, got["threshold"].Note) // no default tag
+}
+
+func TestView_DefaultsSetter(t *testing.T) {
+	setter := func(p any) error {
+		p.(*testConfig).Threshold = 2
+		return nil
+	}
+
+	v, err := view.New(&testConfig{Threshold: 2}, view.WithDefaults(setter))
+	require.NoError(t, err)
+	assert.Equal(t, "default", settings(v)["threshold"].Note)
+
+	v, err = view.New(&testConfig{Threshold: 3}, view.WithDefaults(setter))
+	require.NoError(t, err)
+	assert.Empty(t, settings(v)["threshold"].Note)
+
+	_, err = view.New(&testConfig{}, view.WithDefaults(func(any) error { return errors.New("boom") }))
+	assert.EqualError(t, err, "boom")
 }
 
 func TestView_Paths(t *testing.T) {
@@ -182,7 +200,7 @@ func TestView_EncodeError(t *testing.T) {
 }
 
 func TestView_NotAStruct(t *testing.T) {
-	v, err := view.New(map[string]int{"a": 0}, view.WithDefaults())
+	v, err := view.New(map[string]int{"a": 0}, view.WithDefaults(nil))
 	require.NoError(t, err)
 	assert.Equal(t, []view.Setting{{Key: "a", Value: "0"}}, v.Settings())
 
@@ -196,7 +214,7 @@ func TestView_DefaultsError(t *testing.T) {
 		N int `default:"x"`
 	}
 
-	_, err := view.New(&bad{}, view.WithDefaults())
+	_, err := view.New(&bad{}, view.WithDefaults(nil))
 	assert.Error(t, err)
 }
 
@@ -208,7 +226,7 @@ func TestView_WithSources(t *testing.T) {
 	s.Set("store", source.Source{Kind: source.Env, Name: "APP_STORE"})
 	s.Set("log.sinks", source.Source{Kind: source.Flag, Name: "sink"})
 
-	v, err := view.New(c, view.WithDefaults(), view.WithSources(&s))
+	v, err := view.New(c, view.WithDefaults(nil), view.WithSources(&s))
 	require.NoError(t, err)
 
 	got := settings(v)

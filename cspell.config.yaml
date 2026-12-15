@@ -15,6 +15,7 @@ words:
   - creasty
   - dbhost
   - Errorf
+  - Finalizer
   - Getenv
   - gobeam
   - gocover
@@ -44,5 +45,6 @@ words:
   - unmarshal
   - unmarshalled
   - unpushed
+  - Unstored
   - verylongname
   - Zauberhaus

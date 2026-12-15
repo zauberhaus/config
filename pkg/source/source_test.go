@@ -47,4 +47,5 @@ func TestSource_String(t *testing.T) {
 	assert.Equal(t, "storage", source.Source{Kind: source.Storage, Name: "a.b"}.String())
 	assert.Equal(t, "env APP_PORT", source.Source{Kind: source.Env, Name: "APP_PORT"}.String())
 	assert.Equal(t, "flag --port", source.Source{Kind: source.Flag, Name: "port"}.String())
+	assert.Equal(t, "finalizer", source.Source{Kind: source.Finalizer}.String())
 }
