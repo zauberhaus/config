@@ -5,10 +5,10 @@
 ## Features
 
 -   **Multiple Configuration Sources**: Load settings from YAML and JSON files, environment variables, and command-line flags (primarily via `pflag`).
--   **Structured Configuration**: Map configuration settings directly into Go structs, supporting default values defined via struct tags or set by a function.
+-   **Structured Configuration**: Map configuration settings directly into Go structs, supporting default values defined via struct tags or set by a function, and a finalizer that derives or checks settings after loading.
 -   **Pluggable Storage**: Merge values from any backend (database, key-value store, remote service) by implementing the small `Storage` interface. Typed storages keep a config in memory and save it to a file or another storage.
 -   **Configuration Precedence**: A well-defined hierarchy ensures that configuration values are applied consistently.
--   **Showing the Config**: Show the loaded config as YAML or as a list of settings, each value noted with where it comes from (file, storage, environment variable, flag or default), with secrets masked.
+-   **Showing the Config**: Show the loaded config as YAML or as a list of settings, each value noted with where it comes from (file, storage, environment variable, flag, finalizer or default), with secrets masked.
 -   **Listing Environment Variables**: List the variables a config accepts, with the settings they set and their current values.
 -   **Easy Integration**: Designed for seamless integration into existing Go applications, with explicit support for [cobra](https://github.com/spf13/cobra) and [pflag](https://github.com/spf13/pflag).
 
@@ -197,27 +197,29 @@ When multiple configuration sources are defined, `config` resolves values based 
 4.  **Environment variables**: Values provided via environment variables (e.g., `MY_APP_HOST`, `MY_APP_PORT`).
 5.  **Command-line flags**: Values passed as command-line arguments (e.g., `--host`, `-P`) and bound one by one with `flags.NewFlagList` and `BindCmdFlag`, or all at once by name with `flags.FromCommand(cmd, idx)`: every flag whose name matches a field (`--host` → `Host`, `--sub-name` → `Sub.Name`) is bound, other flags are skipped. A `flag` tag overrides the name: with `flag:"addr"` only `--addr` sets the field, with `flag:"-"` no flag is bound to it by name. A custom `pflag.Value` (e.g. an enum registered with `cmd.Flags().Var`) whose variable has the type of the field sets the field directly; otherwise its `String()` is parsed into the field.
 
+A function passed with [`config.WithFinalizer`](#finalizer) runs last, on the result.
+
 This order ensures that command-line flags always override environment variables, which in turn override storage and configuration file settings, and finally, struct defaults provide a baseline.
 
 To find out which source a setting finally came from, pass `config.WithSources`; see [Showing the config](#showing-the-config).
 
 ### Computed defaults
 
-For defaults a `default` tag can't express (one derived from another setting, a slice of structs, a value known only at run time), pass a function with `config.WithDefaults`. It gets the pointer to the config after the `default` tags are applied, so it can read them, and before the config file, storage, environment variables and flags, which override what it sets:
+For defaults a `default` tag can't express (a slice of structs, a value known only at run time), pass a function with `config.WithDefaults`. It gets the pointer to the config after the `default` tags are applied, so it can read them, and before the config file, storage, environment variables and flags, which override what it sets. `defaults.NewSetter` makes the function from one of the config's type; if it gets a config of another type, it returns an error, which `Load` returns:
 
 ```go
+import "github.com/zauberhaus/config/pkg/defaults"
+
 type MyConfig struct {
 	Host string `default:"localhost"`
+	Port int    `default:"8080"`
 	URL  string
 	Dir  string
 }
 
 cfg, _, err := config.Load[*MyConfig](
 	config.WithName("my-app"),
-	config.WithDefaults(func(p any) error {
-		c := p.(*MyConfig)
-		c.URL = "http://" + c.Host
-
+	config.WithDefaults(defaults.NewSetter(func(c *MyConfig) error {
 		dir, err := os.UserCacheDir()
 		if err != nil {
 			return err
@@ -226,11 +228,34 @@ cfg, _, err := config.Load[*MyConfig](
 		c.Dir = filepath.Join(dir, "my-app")
 
 		return nil
-	}),
+	})),
 )
 ```
 
-An error it returns is returned by `Load`. `Load` can call it more than once, each time on a new config, so it must not have side effects. Fields tagged `storage:"-"` keep the value it sets. Like `default` tags, the settings it sets have no source in `config.WithSources`; pass the same function to `view.WithDefaults` to mark them as defaults when [showing the config](#showing-the-config).
+An error it returns is returned by `Load`. `Load` can call it more than once, each time on a new config, so it must not have side effects. Fields tagged `storage:"-"` keep the value it sets. Like `default` tags, the settings it sets have no source in `config.WithSources`; pass the same function to `view.WithDefaults` to mark them as defaults when [showing the config](#showing-the-config). A value it derives from another setting is derived from that setting's default: to follow a value a file, variable or flag sets, derive it in the [finalizer](#finalizer).
+
+### Finalizer
+
+To derive settings from the final values or to check them, pass a function with `config.WithFinalizer`. It runs once, after the flags, on the config `Load` returns; an error it returns is returned by `Load`:
+
+```go
+cfg, _, err := config.Load[*MyConfig](
+	config.WithName("my-app"),
+	config.WithFinalizer(defaults.NewSetter(func(c *MyConfig) error {
+		if c.Port < 1 || c.Port > 65535 {
+			return fmt.Errorf("invalid port: %d", c.Port)
+		}
+
+		if c.URL == "" {
+			c.URL = fmt.Sprintf("http://%s:%d", c.Host, c.Port) // from the final host and port
+		}
+
+		return nil
+	})),
+)
+```
+
+With `config.WithSources`, the settings it changes are recorded with the source `finalizer`: a value it sets to the value it already had keeps its source, and a list whose length it changes is recorded as a whole.
 
 ### Callbacks
 
@@ -336,6 +361,7 @@ data, err := v.YAML()
 // host: example.com # file
 // port: 9000        # env MY_APP_PORT
 // debug: true       # flag --debug
+// url: http://h:80  # finalizer
 // store: ""         # not set
 // log:
 //   level: info     # default

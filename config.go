@@ -232,12 +232,18 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 		}
 	}
 
+	if o.Finalizer != nil {
+		if err := o.finalize(cfg); err != nil {
+			return nil, o.File, err
+		}
+	}
+
 	return cfg, o.File, nil
 }
 
 // newConfig is a config with the defaults and the struct pointers at the
 // paths created.
-func newConfig[T any](setter defaults.Defaults, created ...string) (*T, error) {
+func newConfig[T any](setter defaults.Setter, created ...string) (*T, error) {
 	cfg := new(T)
 
 	if err := defaults.Set(cfg, setter); err != nil {
@@ -333,6 +339,70 @@ func (o *ConfigOptions) record(path string, src source.Source) {
 	if key, ok := o.Index.SettingKey(path); ok {
 		o.Sources.Set(key, src)
 	}
+}
+
+// finalize applies the finalizer to cfg and, if Load records sources, records
+// it as the source of the settings it changed.
+func (o *ConfigOptions) finalize(cfg any) error {
+	if o.Sources == nil {
+		return o.Finalizer(cfg)
+	}
+
+	var before yaml.Node
+	if err := before.Encode(cfg); err != nil {
+		return err
+	}
+
+	if err := o.Finalizer(cfg); err != nil {
+		return err
+	}
+
+	var after yaml.Node
+	if err := after.Encode(cfg); err != nil {
+		return err
+	}
+
+	recordChanges(o.Sources, source.Source{Kind: source.Finalizer}, &before, &after, "")
+
+	return nil
+}
+
+// recordChanges records src as the source of the settings below key that
+// differ between the YAML nodes a, before, and b, after: the values, and
+// empty mappings and lists, that changed or are new. A list whose length
+// changed is recorded as a whole. Settings that are gone aren't recorded.
+func recordChanges(s *source.Sources, src source.Source, a, b *yaml.Node, key string) {
+	switch {
+	case b.Kind == yaml.MappingNode && len(b.Content) > 0:
+		for i := 0; i+1 < len(b.Content); i += 2 {
+			recordChanges(s, src, child(a, b.Content[i].Value), b.Content[i+1],
+				strings.TrimPrefix(key+"."+b.Content[i].Value, "."))
+		}
+	case b.Kind == yaml.SequenceNode && len(b.Content) > 0 &&
+		a != nil && a.Kind == yaml.SequenceNode && len(a.Content) == len(b.Content):
+		for i := range b.Content {
+			recordChanges(s, src, a.Content[i], b.Content[i], fmt.Sprintf("%s[%d]", key, i))
+		}
+	case key == "":
+	case a == nil || a.Kind != b.Kind || a.Tag != b.Tag || a.Value != b.Value || len(a.Content) != len(b.Content):
+		s.Set(key, src)
+	}
+}
+
+// child is the value of key in the mapping n; nil if n isn't a mapping or
+// hasn't key.
+func child(n *yaml.Node, key string) *yaml.Node {
+	if n == nil || n.Kind != yaml.MappingNode {
+		return nil
+	}
+
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == key {
+			return n.Content[i+1]
+		}
+	}
+
+	return nil
 }
 
 // recordFile records the config file as the source of each setting it has:

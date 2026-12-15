@@ -30,7 +30,8 @@ type ConfigOptions struct {
 	Replacer   map[string]string
 	Hooks      []lookup.ParserHook
 	Sources    *source.Sources
-	Defaults   defaults.Defaults
+	Defaults   defaults.Setter
+	Finalizer  defaults.Setter
 
 	WorkingDir     bool
 	WorldWritable  bool
@@ -207,8 +208,18 @@ func WithSources(s *source.Sources) Option {
 // pointer to the config after its default tags are applied, before the config
 // file, storages, environment variables and flags. Load can call s more than
 // once, each time on a new config, so it must not have side effects.
-func WithDefaults(s defaults.Defaults) Option {
+func WithDefaults(s defaults.Setter) Option {
 	return optionFunc(func(o *ConfigOptions) {
 		o.Defaults = s
+	})
+}
+
+// WithFinalizer sets s to run once on the loaded config, after the config
+// file, storages, environment variables and flags are applied: to derive
+// settings from the final values or to validate them. An error s returns is
+// returned by Load.
+func WithFinalizer(s defaults.Setter) Option {
+	return optionFunc(func(o *ConfigOptions) {
+		o.Finalizer = s
 	})
 }
