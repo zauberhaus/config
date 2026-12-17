@@ -105,7 +105,7 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 		}
 	}
 
-	if len(o.File) > 0 {
+	if len(o.File) > 0 && !(o.OptionalFile && missing(o.File)) {
 		data, err := readConfigFile(o.File, searched, o.WorldWritable)
 		if err != nil {
 			return nil, o.File, err
@@ -704,6 +704,13 @@ func hasParentRef(path string) bool {
 // opened in that directory as root, so a symlink can't point outside of it.
 // The file must be a regular file and, unless worldWritable is set, must not
 // be writable by others.
+// missing is true if file doesn't exist.
+func missing(file string) bool {
+	_, err := os.Stat(file)
+
+	return std_errors.Is(err, os.ErrNotExist)
+}
+
 func readConfigFile(name string, rooted bool, worldWritable bool) ([]byte, error) {
 	var (
 		stat = os.Stat

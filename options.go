@@ -24,14 +24,17 @@ type ConfigOptions struct {
 	Paths      []string
 	Strict     bool
 	StrictFile bool
-	Index      index.Index
-	Flags      *flags.Flags
-	Extensions []types.Extension
-	Replacer   map[string]string
-	Hooks      []lookup.ParserHook
-	Sources    *source.Sources
-	Defaults   defaults.Setter
-	Finalizer  defaults.Setter
+	OmitEmpty  bool
+	// OptionalFile: see the option OptionalFile.
+	OptionalFile bool
+	Index        index.Index
+	Flags        *flags.Flags
+	Extensions   []types.Extension
+	Replacer     map[string]string
+	Hooks        []lookup.ParserHook
+	Sources      *source.Sources
+	Defaults     defaults.Setter
+	Finalizer    defaults.Setter
 
 	WorkingDir     bool
 	WorldWritable  bool
@@ -183,6 +186,25 @@ var Strict Option = optionFunc(func(o *ConfigOptions) {
 // environment variables (see Strict).
 var StrictFile Option = optionFunc(func(o *ConfigOptions) {
 	o.StrictFile = true
+})
+
+// OmitEmpty makes Save of the file storage leave the empty settings out of
+// the config file: a zero value (an empty string, false, 0, null), an empty
+// list or map, and a struct with nothing else left, so that Load gives them
+// their defaults again. A map entry stays, it is a setting by its key; so
+// does a field with the tag storage:"keepempty", whose empty value isn't its
+// default (such as an empty list that turns a default list off).
+var OmitEmpty Option = optionFunc(func(o *ConfigOptions) {
+	o.OmitEmpty = true
+})
+
+// OptionalFile lets the file given with WithFile be missing: Load then
+// gives the config without it (the defaults and the other sources), and
+// Save of the file storage creates it, with its directory (mode 0700). Such
+// a file is a config to be, as an app's own settings file before the first
+// save.
+var OptionalFile Option = optionFunc(func(o *ConfigOptions) {
+	o.OptionalFile = true
 })
 
 // SkipPathErrors skips search directories that can't be used, such as the

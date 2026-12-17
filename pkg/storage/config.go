@@ -7,6 +7,7 @@ package storage
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"reflect"
 	"sync"
@@ -26,7 +27,8 @@ type configStorage[P ~*T, T any] struct {
 
 // NewConfigStorage loads a config of type T from the values of st. Defaults
 // aren't applied: a value st doesn't have is the zero value. Fields with the
-// tag storage:"-" aren't loaded from st or saved to it.
+// tag storage:"-" aren't loaded from st or saved to it. Fields with the tag
+// readonly:"true" are loaded and saved, but Set and Delete don't change them.
 func NewConfigStorage[P ~*T, T any](ctx context.Context, st types.Storage) (ConfigStorage[P, T], error) {
 	s := &configStorage[P, T]{st: st}
 
@@ -74,7 +76,9 @@ func (s *configStorage[P, T]) Get(ctx context.Context, key string) (any, error) 
 	return lookup.Get(s.cfg, key)
 }
 
-// Set sets the value at key.
+// Set sets the value at key. It fails with ErrReadonly, and changes nothing,
+// if key is, or is below, a field with the tag readonly:"true", or if the
+// value would change the value of such a field below key.
 func (s *configStorage[P, T]) Set(ctx context.Context, key string, val any) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -83,13 +87,44 @@ func (s *configStorage[P, T]) Set(ctx context.Context, key string, val any) erro
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	_, err := lookup.Set(s.cfg, key, val)
+	t := reflect.TypeFor[T]()
+	if !index.HasReadonly(t) {
+		_, err := lookup.Set(s.cfg, key, val)
+		return err
+	}
 
-	return err
+	if index.IsReadonly(t, key) {
+		return fmt.Errorf("%s is %w", key, ErrReadonly)
+	}
+
+	before, err := values.Marshal(s.cfg)
+	if err != nil {
+		return err
+	}
+
+	// changed on a copy, so the config is kept if it fails
+	cfg := deepCopy(reflect.ValueOf(s.cfg)).Interface().(P)
+	if _, err := lookup.Set(cfg, key, val); err != nil {
+		return err
+	}
+
+	after, err := values.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+
+	if err := checkReadonly(t, before, after); err != nil {
+		return err
+	}
+
+	// the pointer Config returned stays valid
+	*s.cfg = *cfg
+
+	return nil
 }
 
 // Delete sets the value at key to its zero value, or removes the key of a
-// map.
+// map. Like Set, it fails with ErrReadonly for a read-only field.
 func (s *configStorage[P, T]) Delete(ctx context.Context, key string) error {
 	return s.Set(ctx, key, nil)
 }

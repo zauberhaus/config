@@ -511,6 +511,41 @@ type MyConfig struct {
 - `Set` and `Get` still change and read it in memory, and `All` still returns it (unless it's also tagged `env:"--"`).
 - The tag works anywhere in the config, also on fields of list items and map values. A type with its own `MarshalYAML`, `MarshalJSON` or `MarshalText` method is written as it marshals itself.
 
+**Empty settings.** With the option `config.OmitEmpty`, `Save` of the file storage leaves the empty settings out of the file, so that `Load` gives them their defaults again: a zero value (an empty string, `false`, `0`, `null`), an empty list or map, and a struct with nothing else left. A map entry stays, as its key is a setting. Tag a field with `storage:"keepempty"` to keep it when its empty value isn't its default, for example an empty list that turns a default list off:
+
+```go
+type MyConfig struct {
+	Store string   `yaml:"store" default:"keys"`        // left out when empty: keys again
+	Flags []string `yaml:"flags" storage:"keepempty"`   // flags: [] stays
+}
+
+s, err := storage.NewFileStorage[*MyConfig](ctx, config.WithFile(path), config.OmitEmpty)
+```
+
+Without the option `Save` writes every setting.
+
+**A file to be.** A file given with `config.WithFile` has to exist, unless the option `config.OptionalFile` is given: then `Load` gives the config without it, and `Save` of the file storage creates it, with its directory (mode `0700`; the file `0600`). Use it for an app's own settings file before the first save:
+
+```go
+s, err := storage.NewFileStorage[*Settings](ctx, config.WithFile(path), config.OptionalFile)
+```
+
+**Read-only fields.** Tag a field with `readonly:"true"` so the config storage can't change it, for example an ID that's assigned once:
+
+```go
+type MyConfig struct {
+	ID      string `yaml:"id" readonly:"true"`
+	Members map[string]struct {
+		ID   string `yaml:"id" readonly:"true"`
+		Name string `yaml:"name"`
+	} `yaml:"members"`
+}
+```
+
+- `Set` and `Delete` of the config storage return an error wrapping `storage.ErrReadonly` for the field and anything below it, and change nothing. Setting a value above it (e.g. `members[m1]` or `members`) also fails if it would change a read-only value. New entries, such as `members[m2]`, can still be added, and entries can be removed.
+- The field is still loaded from and saved to the backing storage. `config.Load`, the file storage, environment variables and flags aren't affected.
+- The index marks the field, and everything below it, with `Readonly`. `index.IsReadonly` checks a path.
+
 ## License
 
 Copyright 2026 Zauberhaus

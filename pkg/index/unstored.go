@@ -24,7 +24,7 @@ func HasUnstored(t reflect.Type) bool {
 		return v.(bool)
 	}
 
-	found := hasUnstored(t, map[reflect.Type]bool{})
+	found := hasField(t, isUnstoredField, map[reflect.Type]bool{})
 	unstoredTypes.Store(t, found)
 
 	return found
@@ -33,9 +33,14 @@ func HasUnstored(t reflect.Type) bool {
 // unstoredTypes caches HasUnstored.
 var unstoredTypes sync.Map
 
-// hasUnstored is true if t has a field with the tag storage:"-", in it or
+// isUnstoredField is true if f has the tag storage:"-".
+func isUnstoredField(f reflect.StructField) bool {
+	return f.Tag.Get(StorageTag) == "-"
+}
+
+// hasField is true if t has an exported field that matches match, in it or
 // in the types it holds.
-func hasUnstored(t reflect.Type, seen map[reflect.Type]bool) bool {
+func hasField(t reflect.Type, match func(reflect.StructField) bool, seen map[reflect.Type]bool) bool {
 	if v, ok := seen[t]; ok {
 		return v
 	}
@@ -46,11 +51,11 @@ func hasUnstored(t reflect.Type, seen map[reflect.Type]bool) bool {
 
 	switch t.Kind() {
 	case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
-		found = hasUnstored(t.Elem(), seen)
+		found = hasField(t.Elem(), match, seen)
 	case reflect.Struct:
 		for i := range t.NumField() {
 			f := t.Field(i)
-			if f.IsExported() && (f.Tag.Get(StorageTag) == "-" || hasUnstored(f.Type, seen)) {
+			if f.IsExported() && (match(f) || hasField(f.Type, match, seen)) {
 				found = true
 				break
 			}
@@ -66,26 +71,21 @@ func hasUnstored(t reflect.Type, seen map[reflect.Type]bool) bool {
 // "members[p1].secret", field names in any case), is, or is below, a field
 // with the tag storage:"-".
 func IsUnstored(t reflect.Type, path string) bool {
-	return unstored(t, path, func(t reflect.Type, name string) ([]reflect.StructField, bool) {
-		f, ok := t.FieldByNameFunc(func(n string) bool { return strings.EqualFold(n, name) })
-		if !ok {
-			return nil, false
-		}
-
-		return fieldChain(t, f.Index), true
-	})
+	return below(t, path, isUnstoredField, goField)
 }
 
 // IsUnstoredSetting is true if the key of t in a config file (e.g.
 // "members.p1.secret" or "sinks[0].token", by the yaml tags) is, or is below,
 // the setting of a field with the tag storage:"-".
 func IsUnstoredSetting(t reflect.Type, key string) bool {
-	return unstored(t, key, yamlField)
+	return below(t, key, isUnstoredField, yamlField)
 }
 
-// unstored walks the segments of path through t, finding the fields of a
-// struct with field.
-func unstored(t reflect.Type, path string, field func(reflect.Type, string) ([]reflect.StructField, bool)) bool {
+// below walks the segments of path through t, finding the fields of a
+// struct with field, and is true if one of them, or a field on the way to
+// it, matches match.
+func below(t reflect.Type, path string, match func(reflect.StructField) bool,
+	field func(reflect.Type, string) ([]reflect.StructField, bool)) bool {
 	for _, seg := range segments(path) {
 		for t.Kind() == reflect.Pointer {
 			t = t.Elem()
@@ -103,7 +103,7 @@ func unstored(t reflect.Type, path string, field func(reflect.Type, string) ([]r
 			}
 
 			for _, f := range chain {
-				if f.Tag.Get(StorageTag) == "-" {
+				if match(f) {
 					return true
 				}
 			}
@@ -146,6 +146,17 @@ func segments(path string) []string {
 	}
 
 	return segs
+}
+
+// goField is the field of the struct t with the name name, in any case, and
+// the embedded fields on the way to it.
+func goField(t reflect.Type, name string) ([]reflect.StructField, bool) {
+	f, ok := t.FieldByNameFunc(func(n string) bool { return strings.EqualFold(n, name) })
+	if !ok {
+		return nil, false
+	}
+
+	return fieldChain(t, f.Index), true
 }
 
 // fieldChain is the field at index in t and the embedded fields on the way

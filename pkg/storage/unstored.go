@@ -28,20 +28,22 @@ var (
 
 // field is a key of a struct in a config file.
 type field struct {
-	typ      reflect.Type
-	unstored bool
+	typ       reflect.Type
+	unstored  bool
+	keepEmpty bool
 }
 
 // withoutUnstored removes the keys of the fields with the tag storage:"-"
-// from data, cfg encoded as the file type ft. The rest of data keeps its
+// from data, cfg encoded as the file type ft, and with omitEmpty those of
+// the empty values (see config.OmitEmpty). The rest of data keeps its
 // order.
-func withoutUnstored(data []byte, t reflect.Type, ft types.FileType) ([]byte, error) {
+func withoutUnstored(data []byte, t reflect.Type, ft types.FileType, omitEmpty bool) ([]byte, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return nil, err
 	}
 
-	prune(&doc, t, ft)
+	prune(&doc, t, ft, omitEmpty)
 
 	if ft == types.YAML {
 		var buf bytes.Buffer
@@ -77,11 +79,12 @@ func withoutUnstored(data []byte, t reflect.Type, ft types.FileType) ([]byte, er
 }
 
 // prune removes the keys of the fields with the tag storage:"-" from n, a
-// value of type t. A value that marshals itself is kept as it is.
-func prune(n *yaml.Node, t reflect.Type, ft types.FileType) {
+// value of type t, and with omitEmpty those of the empty values (see
+// config.OmitEmpty). A value that marshals itself is kept as it is.
+func prune(n *yaml.Node, t reflect.Type, ft types.FileType, omitEmpty bool) {
 	if n.Kind == yaml.DocumentNode {
 		for _, c := range n.Content {
-			prune(c, t, ft)
+			prune(c, t, ft, omitEmpty)
 		}
 
 		return
@@ -91,7 +94,7 @@ func prune(n *yaml.Node, t reflect.Type, ft types.FileType) {
 		t = t.Elem()
 	}
 
-	if !index.HasUnstored(t) || marshalsItself(t) {
+	if (!omitEmpty && !index.HasUnstored(t)) || marshalsItself(t) {
 		return
 	}
 
@@ -107,7 +110,11 @@ func prune(n *yaml.Node, t reflect.Type, ft types.FileType) {
 			}
 
 			if ok {
-				prune(n.Content[i+1], f.typ, ft)
+				prune(n.Content[i+1], f.typ, ft, omitEmpty)
+			}
+
+			if omitEmpty && !(ok && f.keepEmpty) && isEmpty(n.Content[i+1]) {
+				continue
 			}
 
 			content = append(content, n.Content[i], n.Content[i+1])
@@ -117,14 +124,38 @@ func prune(n *yaml.Node, t reflect.Type, ft types.FileType) {
 
 	case n.Kind == yaml.MappingNode && t.Kind() == reflect.Map:
 		for i := 1; i < len(n.Content); i += 2 {
-			prune(n.Content[i], t.Elem(), ft)
+			prune(n.Content[i], t.Elem(), ft, omitEmpty)
 		}
 
 	case n.Kind == yaml.SequenceNode && (t.Kind() == reflect.Slice || t.Kind() == reflect.Array):
 		for _, c := range n.Content {
-			prune(c, t.Elem(), ft)
+			prune(c, t.Elem(), ft, omitEmpty)
 		}
 	}
+}
+
+// isEmpty is true if n is an empty value: null, an empty string, false, a
+// zero number, or an empty list or map.
+func isEmpty(n *yaml.Node) bool {
+	switch n.Kind {
+	case yaml.MappingNode, yaml.SequenceNode:
+		return len(n.Content) == 0
+	case yaml.ScalarNode:
+		switch n.ShortTag() {
+		case "!!null":
+			return true
+		case "!!str":
+			return n.Value == ""
+		case "!!bool":
+			var b bool
+			return n.Decode(&b) == nil && !b
+		case "!!int", "!!float":
+			var f float64
+			return n.Decode(&f) == nil && f == 0
+		}
+	}
+
+	return false
 }
 
 func marshalsItself(t reflect.Type) bool {
@@ -150,6 +181,7 @@ func fieldsOf(t reflect.Type, ft types.FileType) map[string]field {
 	for i := range t.NumField() {
 		f := t.Field(i)
 		unstored := f.Tag.Get(index.StorageTag) == "-"
+		keepEmpty := index.IsKeepEmpty(f)
 
 		key, inline, ok := keyOf(f, ft)
 		if !ok {
@@ -161,7 +193,7 @@ func fieldsOf(t reflect.Type, ft types.FileType) map[string]field {
 			continue
 		}
 
-		fields[key] = field{typ: f.Type, unstored: unstored}
+		fields[key] = field{typ: f.Type, unstored: unstored, keepEmpty: keepEmpty}
 	}
 
 	for _, f := range embedded {

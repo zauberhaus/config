@@ -74,6 +74,18 @@ func (s *FileStorage[P, T]) Path() string {
 	return s.file
 }
 
+// DefaultPath is the config file Save creates when there is none yet: the
+// config name (config.WithName, "config") with the first extension in the
+// first search directory that exists. "" if there is no such directory.
+func (s *FileStorage[P, T]) DefaultPath() string {
+	file, _, err := s.defaultFile()
+	if err != nil {
+		return ""
+	}
+
+	return file
+}
+
 // All returns the values of the config by path, as values.Marshal returns
 // them.
 func (s *FileStorage[P, T]) All(ctx context.Context) (map[string]any, error) {
@@ -145,7 +157,12 @@ func (s *FileStorage[P, T]) Load(_ context.Context) error {
 			return err
 		}
 
-		readOnly = !writable(file)
+		if s.configOptions().OptionalFile && missing(file) {
+			// Save creates it (config.OptionalFile)
+			readOnly = !creatable(existingDir(filepath.Dir(file)))
+		} else {
+			readOnly = !writable(file)
+		}
 	} else {
 		// Save creates the default file
 		file, _, err := s.defaultFile()
@@ -211,7 +228,7 @@ func (s *FileStorage[P, T]) Save(_ context.Context) error {
 			return err
 		}
 
-		data, err := encode(s.cfg, file, ft)
+		data, err := encode(s.cfg, file, ft, s.configOptions().OmitEmpty)
 		if err != nil {
 			return err
 		}
@@ -225,7 +242,7 @@ func (s *FileStorage[P, T]) Save(_ context.Context) error {
 		return nil
 	}
 
-	data, err := encode(s.cfg, s.file, s.ft)
+	data, err := encode(s.cfg, s.file, s.ft, s.configOptions().OmitEmpty)
 	if err != nil {
 		return err
 	}
@@ -233,6 +250,13 @@ func (s *FileStorage[P, T]) Save(_ context.Context) error {
 	mode := fs.FileMode(0o600)
 	if fi, err := os.Stat(s.file); err == nil {
 		mode = fi.Mode().Perm()
+	} else if s.configOptions().OptionalFile && errors.Is(err, fs.ErrNotExist) {
+		// a file to be (config.OptionalFile): created with its directory
+		if err := os.MkdirAll(filepath.Dir(s.file), 0o700); err != nil {
+			return err
+		}
+
+		return writeNew(s.file, data)
 	}
 
 	return os.WriteFile(s.file, data, mode)
@@ -267,8 +291,9 @@ func (s *FileStorage[P, T]) defaultFile() (string, types.FileType, error) {
 }
 
 // encode encodes cfg as the file type ft, without the fields with the tag
-// storage:"-".
-func encode(cfg any, file string, ft types.FileType) ([]byte, error) {
+// storage:"-", and with omitEmpty without the empty values (see
+// config.OmitEmpty).
+func encode(cfg any, file string, ft types.FileType, omitEmpty bool) ([]byte, error) {
 	var buf bytes.Buffer
 
 	switch ft {
@@ -296,8 +321,8 @@ func encode(cfg any, file string, ft types.FileType) ([]byte, error) {
 		return nil, fmt.Errorf("unknown file type: %s (%v)", file, ft)
 	}
 
-	if t := reflect.TypeOf(cfg); t != nil && index.HasUnstored(t) {
-		data, err := withoutUnstored(buf.Bytes(), t, ft)
+	if t := reflect.TypeOf(cfg); t != nil && (omitEmpty || index.HasUnstored(t)) {
+		data, err := withoutUnstored(buf.Bytes(), t, ft, omitEmpty)
 		if err != nil {
 			return nil, fmt.Errorf("encode %s: %w", file, err)
 		}
@@ -306,6 +331,30 @@ func encode(cfg any, file string, ft types.FileType) ([]byte, error) {
 	}
 
 	return buf.Bytes(), nil
+}
+
+// missing is true if file doesn't exist.
+func missing(file string) bool {
+	_, err := os.Stat(file)
+
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// existingDir is dir, or the nearest of its parents that exists: where a
+// file in dir would be created, with the directories missing in between.
+func existingDir(dir string) string {
+	for {
+		if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
+			return dir
+		}
+
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return dir
+		}
+
+		dir = parent
+	}
 }
 
 // writable is true if file can be opened for writing. Opening it doesn't

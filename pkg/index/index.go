@@ -33,6 +33,9 @@ type Item struct {
 	Type     reflect.Type
 	Optional bool
 	Flag     string
+	// Readonly is true if the field, or one it is below, has the tag
+	// readonly:"true".
+	Readonly bool
 }
 
 type Index map[string]Item
@@ -313,6 +316,8 @@ func collect(v reflect.Type, tag, path, setting []string, skip bool, d map[strin
 						return tmp, err
 					}
 
+					markReadonly(tmp, field)
+
 					if err := insert(m, tmp); err != nil {
 						return nil, err
 					}
@@ -334,6 +339,8 @@ func collect(v reflect.Type, tag, path, setting []string, skip bool, d map[strin
 					if err != nil {
 						return tmp, err
 					}
+
+					markReadonly(tmp, field)
 
 					if flag := field.Tag.Get("flag"); flag != "" {
 						for k, item := range tmp {
@@ -363,6 +370,19 @@ func collect(v reflect.Type, tag, path, setting []string, skip bool, d map[strin
 	}
 
 	return m, nil
+}
+
+// markReadonly marks the items of field, and those below it, as read-only if
+// field has the tag readonly:"true".
+func markReadonly(items map[string]Item, field reflect.StructField) {
+	if !IsReadonlyField(field) {
+		return
+	}
+
+	for k, item := range items {
+		item.Readonly = true
+		items[k] = item
+	}
 }
 
 // yamlKey is the key of the field in a config file: its yaml name, the
