@@ -6,7 +6,6 @@
 package storage_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -26,7 +25,7 @@ func TestLoad_FileStorage(t *testing.T) {
 			s, err := storage.NewFileStorage[*fileConfig](t.Context(), config.WithFile(file))
 			require.NoError(t, err)
 
-			require.NoError(t, s.Set(context.Background(), "port", 9000))
+			require.NoError(t, s.Set(t.Context(), "port", 9000))
 
 			var src source.Sources
 			cfg, _, err := config.Load[*fileConfig](config.WithStorage(s), config.WithSources(&src))

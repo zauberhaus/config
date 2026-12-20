@@ -51,9 +51,11 @@ func DefaultConfigFile(options ...Option) (string, error) {
 
 // ConfigPaths returns the directories Load searches for a config file with the
 // same options, as absolute paths in search order: the WithPaths directories,
-// the working directory with WithWorkingDir, and the home directory. They are
-// listed whether they exist or not. Load doesn't search them if the file is
-// given with WithFile, --config or <NAME>_CONFIG (see DefaultConfigFile).
+// the app folder in the user config directory (os.UserConfigDir, joined
+// with the WithName name; none without a name), the working directory with
+// WithWorkingDir, and the home directory. They are listed whether they exist
+// or not. Load doesn't search them if the file is given with WithFile,
+// --config or <NAME>_CONFIG (see DefaultConfigFile).
 func ConfigPaths(options *ConfigOptions) ([]string, error) {
 	if options == nil {
 		options = GetConfigOptions()
@@ -103,7 +105,8 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 		}
 	}
 
-	if len(o.File) > 0 && !(o.OptionalFile && missing(o.File)) {
+	// an optional file that is missing is skipped
+	if len(o.File) > 0 && (!o.OptionalFile || !missing(o.File)) {
 		data, err := readConfigFile(o.File, searched, o.WorldWritable)
 		if err != nil {
 			return nil, o.File, err
@@ -594,38 +597,32 @@ func (o *ConfigOptions) findConfigFile() (string, types.FileType, bool, error) {
 
 	usable := false
 
-	for _, fp := range paths {
-		entries, err := os.ReadDir(fp)
+	for _, dir := range paths {
+		// a directory that can't be opened can't be searched
+		f, err := os.Open(dir) // #nosec G304 -- a search directory, only opened to check it
 		if err != nil {
 			skipped = append(skipped, err)
 			continue
 		}
 
+		_ = f.Close()
+
 		usable = true
 
-		for _, e := range entries {
-			filename := e.Name()
+		// hidden files aren't config files
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
 
-			if e.IsDir() || len(filename) < 4 || filename[0] == '.' {
-				continue
+		// one lookup per extension, in their order, instead of listing the
+		// directory, which may be large (the home directory)
+		for _, ext := range o.Extensions {
+			file := filepath.Join(dir, name+ext.Name)
+
+			// a symlink is checked when the file is read
+			if info, err := os.Lstat(file); err == nil && !info.IsDir() {
+				return file, ext.FileType, true, nil
 			}
-
-			ext := filepath.Ext(filename)
-			if ext == "" {
-				continue
-			}
-
-			base := strings.TrimSuffix(filename, ext)
-			if base != name {
-				continue
-			}
-
-			ft, err := GetFileType(filename, o.Extensions...)
-			if err != nil || ft == types.UnknownFileType {
-				continue
-			}
-
-			return filepath.Join(fp, filename), ft, true, nil
 		}
 	}
 
@@ -658,22 +655,37 @@ func (o *ConfigOptions) searchPaths() (paths []string, skipped []error, err erro
 
 	dirs := slices.Clone(o.Paths)
 
-	// The working directory is opt-in: a config file in an untrusted directory
-	// would otherwise silently change the settings of every tool run there.
-	if o.WorkingDir {
-		cwd, err := os.Getwd()
-		if err == nil {
-			dirs = append(dirs, cwd)
-		} else if err = skip(fmt.Errorf("get current index failed: %v", err)); err != nil {
+	// add adds the directory a lookup found, or handles the lookup's error.
+	add := func(what, dir string, err error) error {
+		if err != nil {
+			return skip(fmt.Errorf("get %s failed: %w", what, err))
+		}
+
+		dirs = append(dirs, dir)
+
+		return nil
+	}
+
+	// the app's folder in the user config directory, e.g. ~/.config/my-app;
+	// without a name there is no app folder
+	if o.Name != "" {
+		dir, err := os.UserConfigDir()
+		if err := add("config dir", filepath.Join(dir, o.Name), err); err != nil {
 			return nil, nil, err
 		}
 	}
 
-	// Find home index.
+	// The working directory is opt-in: a config file in an untrusted directory
+	// would otherwise silently change the settings of every tool run there.
+	if o.WorkingDir {
+		cwd, err := os.Getwd()
+		if err := add("working dir", cwd, err); err != nil {
+			return nil, nil, err
+		}
+	}
+
 	home, err := os.UserHomeDir()
-	if err == nil {
-		dirs = append(dirs, home)
-	} else if err = skip(fmt.Errorf("get homedir failed: %v", err)); err != nil {
+	if err := add("homedir", home, err); err != nil {
 		return nil, nil, err
 	}
 

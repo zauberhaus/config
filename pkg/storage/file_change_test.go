@@ -6,7 +6,6 @@
 package storage_test
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -142,7 +141,7 @@ func TestFileStorage_DefaultPath(t *testing.T) {
 // TestFileStorage_OmitEmptyNewEntry: with config.OmitEmpty a new map entry
 // is written without its empty values; an entry with nothing else stays.
 func TestFileStorage_OmitEmptyNewEntry(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	path := write(t, "config.yaml", "members:\n  m1:\n    inbound: true\n")
 
 	s, err := storage.NewFileStorage[*omitEmptyConfig](ctx, config.WithFile(path), config.OmitEmpty)

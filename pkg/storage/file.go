@@ -62,8 +62,8 @@ type FileStorage[P ~*T, T any] interface {
 
 	// DefaultPath is the config file the first change creates when there
 	// is none: the config name (config.WithName, "config") with the first
-	// extension in the first search directory that exists; "" if there is
-	// no such directory.
+	// YAML extension (or else the first one) in the first search directory
+	// that exists; "" if there is no such directory.
 	DefaultPath() string
 }
 
@@ -479,9 +479,16 @@ func (s *fileStorage[P, T]) defaultFile() (string, types.FileType, error) {
 		name = "config"
 	}
 
-	ext := types.Extensions[0]
-	if len(s.options.Extensions) > 0 {
-		ext = s.options.Extensions[0]
+	// a new file is YAML, which keeps the comments a user adds, if an
+	// extension allows it, else of the first extension
+	exts := s.options.Extensions
+	if len(exts) == 0 {
+		exts = types.Extensions
+	}
+
+	ext := exts[0]
+	if i := slices.IndexFunc(exts, func(e types.Extension) bool { return e.FileType == types.YAML }); i >= 0 {
+		ext = exts[i]
 	}
 
 	dirs, err := config.ConfigPaths(s.options)

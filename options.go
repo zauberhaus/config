@@ -95,9 +95,9 @@ func WithStorage(val types.Storage) Option {
 	})
 }
 
-// WithPaths sets the directories searched for a config file before the
-// working directory (see WithWorkingDir) and the home directory. It replaces
-// the paths of an earlier WithPaths.
+// WithPaths sets the directories searched for a config file before the app
+// folder in the user config directory, the working directory (see WithWorkingDir) and the home
+// directory. It replaces the paths of an earlier WithPaths.
 func WithPaths(val ...string) Option {
 	return optionFunc(func(o *ConfigOptions) {
 		o.Paths = val
@@ -164,8 +164,9 @@ func WithExtensions(val []types.Extension) Option {
 }
 
 // WithWorkingDir adds the working directory to the config file search,
-// between the WithPaths directories and the home directory. It is off by
-// default, because a file in an untrusted directory would change the settings.
+// between the app folder in the user config directory and the home
+// directory. It is off by default, because a file in an untrusted directory
+// would change the settings.
 func WithWorkingDir(val bool) Option {
 	return optionFunc(func(o *ConfigOptions) {
 		o.WorkingDir = val
@@ -181,6 +182,8 @@ func WithWorldWritable(val bool) Option {
 	})
 }
 
+// WithContext sets the context Load passes to the storage of WithStorage.
+// Without it, or with nil, Load uses context.Background().
 func WithContext(val context.Context) Option {
 	return optionFunc(func(o *ConfigOptions) {
 		o.ctx = val
@@ -219,11 +222,12 @@ var OptionalFile Option = optionFunc(func(o *ConfigOptions) {
 	o.OptionalFile = true
 })
 
-// SkipPathErrors skips search directories that can't be used, such as the
-// home directory if $HOME isn't set, instead of failing. Load then only fails
-// if none of the directories can be read. Without it, directories that can't
-// be read are ignored too, even if that is all of them. It doesn't affect a
-// file given with WithFile, --config or <NAME>_CONFIG, nor the checks on a file that is found.
+// SkipPathErrors skips search directories that can't be determined, such as
+// the home directory and the app folder if $HOME isn't set, instead of failing.
+// Load then only fails if none of the directories can be read. Without it,
+// directories that can't be read are ignored too, even if that is all of
+// them. It doesn't affect a file given with WithFile, --config or
+// <NAME>_CONFIG, nor the checks on a file that is found.
 var SkipPathErrors Option = optionFunc(func(o *ConfigOptions) {
 	o.SkipPathErrors = true
 })
