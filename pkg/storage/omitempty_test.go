@@ -7,7 +7,6 @@ package storage_test
 
 import (
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -34,8 +33,8 @@ type omitEmptyConfig struct {
 	Store     string                      `yaml:"store" json:"store" default:"keys"`
 	Pins      string                      `yaml:"pins" json:"pins"`
 	PQ        bool                        `yaml:"pq" json:"pq"`
-	Flags     []string                    `yaml:"flags" json:"flags" storage:"keepempty"`
-	Address   string                      `yaml:"address" json:"address" storage:"keepempty"`
+	Flags     []string                    `yaml:"flags" json:"flags" default:"[\"f\"]"`
+	Address   string                      `yaml:"address" json:"address"`
 	Secret    string                      `yaml:"secret" json:"secret" storage:"-"`
 	TLS       omitEmptyTLS                `yaml:"tls" json:"tls"`
 	Members   map[string]*omitEmptyMember `yaml:"members" json:"members"`
@@ -43,17 +42,20 @@ type omitEmptyConfig struct {
 	Nothing   *string                     `yaml:"nothing" json:"nothing"`
 }
 
+// TestFileStorage_OmitEmpty: with config.OmitEmpty a setting changed to an
+// empty value is removed from the file if its default is empty too; one with
+// a default and a map entry stay. Delete resets a setting to its default.
 func TestFileStorage_OmitEmpty(t *testing.T) {
 	tests := map[string]struct {
 		in, out string
 	}{
 		"config.yaml": {
-			in:  "pins: p\nmembers:\n  m1:\n    inbound: true\n  m2: {}\n",
-			out: "pins: p\nflags: []\naddress: \"\"\nmembers:\n  m1:\n    inbound: true\n  m2: {}\n",
+			in:  "store: other\npins: p\nflags: [a]\naddress: x\ntls:\n  cert: c\n  key: k\nmembers:\n  m1:\n    inbound: true\n",
+			out: "store: \"\"\npins: p\nflags: []\ntls:\n  key: k\nmembers:\n  m1: {}\n",
 		},
 		"config.json": {
-			in:  `{"pins": "p", "members": {"m1": {"inbound": true}, "m2": {}}}`,
-			out: "{\n  \"pins\": \"p\",\n  \"flags\": [],\n  \"address\": \"\",\n  \"members\": {\n    \"m1\": {\n      \"inbound\": true\n    },\n    \"m2\": {}\n  }\n}\n",
+			in:  `{"store": "other", "pins": "p", "flags": ["a"], "address": "x", "tls": {"cert": "c", "key": "k"}, "members": {"m1": {"inbound": true}}}`,
+			out: "{\n  \"store\": \"\",\n  \"pins\": \"p\",\n  \"flags\": [],\n  \"tls\": {\n    \"key\": \"k\"\n  },\n  \"members\": {\n    \"m1\": {}\n  }\n}\n",
 		},
 	}
 
@@ -65,51 +67,49 @@ func TestFileStorage_OmitEmpty(t *testing.T) {
 			s, err := storage.NewFileStorage[*omitEmptyConfig](ctx, config.WithFile(path), config.OmitEmpty)
 			require.NoError(t, err)
 
-			// emptied: left out, and its default again after a load
 			require.NoError(t, s.Set(ctx, "store", ""))
 			require.NoError(t, s.Set(ctx, "flags", []string{}))
-			require.NoError(t, s.Set(ctx, "secret", "s"))
-			require.NoError(t, s.Save(ctx))
+			require.NoError(t, s.Set(ctx, "address", ""))
+			require.NoError(t, s.Set(ctx, "tls.cert", ""))
+			require.NoError(t, s.Set(ctx, "members[m1].inbound", false))
+			require.NoError(t, s.Set(ctx, "threshold", 0)) // not in the file, unchanged
 
 			data, err := os.ReadFile(path)
 			require.NoError(t, err)
 			assert.Equal(t, tt.out, string(data))
 
-			require.NoError(t, s.Load(ctx))
-			assert.Equal(t, "keys", s.Config().Store)
+			assert.Empty(t, s.Config().Store, "what Set set")
 			assert.Equal(t, "p", s.Config().Pins)
+			assert.Empty(t, s.Config().Flags)
+
+			require.NoError(t, s.Delete(ctx, "store"))
+			assert.Equal(t, "keys", s.Config().Store, "the default again")
+
+			// a struct with nothing left goes too, a map entry stays
+			require.NoError(t, s.Set(ctx, "tls.key", ""))
+			require.NoError(t, s.Set(ctx, "members[m1].tls.cert", ""))
+
+			data, err = os.ReadFile(path)
+			require.NoError(t, err)
+			assert.NotContains(t, string(data), "tls")
+			assert.Contains(t, string(data), "m1")
 		})
 	}
 }
 
-// TestFileStorage_WithoutOmitEmpty: without the option Save writes every
-// setting, empty or not.
+// TestFileStorage_WithoutOmitEmpty: without the option an empty value is
+// written to the file.
 func TestFileStorage_WithoutOmitEmpty(t *testing.T) {
 	ctx := t.Context()
-	path := write(t, "config.yaml", "pins: p\n")
+	path := write(t, "config.yaml", "store: other\npins: p\n")
 
 	s, err := storage.NewFileStorage[*omitEmptyConfig](ctx, config.WithFile(path))
 	require.NoError(t, err)
-	require.NoError(t, s.Save(ctx))
+	require.NoError(t, s.Set(ctx, "store", ""))
+	require.NoError(t, s.Set(ctx, "pq", false))
 
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	assert.Contains(t, string(data), "threshold: 0\n")
-	assert.Contains(t, string(data), "nothing: null\n")
-}
-
-// TestFileStorage_DefaultPath: without a config file, the file Save creates.
-func TestFileStorage_DefaultPath(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("HOME", dir)
-
-	s, err := storage.NewFileStorage[*omitEmptyConfig](t.Context(), config.WithName("app"), config.WithPaths(dir))
-	require.NoError(t, err)
-	assert.Empty(t, s.(*storage.FileStorage[*omitEmptyConfig, omitEmptyConfig]).Path())
-
-	want := s.(*storage.FileStorage[*omitEmptyConfig, omitEmptyConfig]).DefaultPath()
-	assert.Equal(t, dir, filepath.Dir(want))
-
-	require.NoError(t, s.Save(t.Context()))
-	assert.Equal(t, want, s.(*storage.FileStorage[*omitEmptyConfig, omitEmptyConfig]).Path())
+	assert.Equal(t, "store: \"\"\npins: p\n", string(data))
+	assert.Empty(t, s.Config().Store)
 }

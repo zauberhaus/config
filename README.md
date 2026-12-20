@@ -1,28 +1,27 @@
 # Config
 
-`config` is a Go package designed for flexible and robust application configuration management. It allows applications to load configuration from various sources, including files, environment variables, and command-line flags, with a clear and predictable precedence order.
+`config` loads an application's configuration into a Go struct from defaults, a YAML or JSON file, custom storages, environment variables and command-line flags, in a fixed order of precedence.
 
 ## Features
 
--   **Multiple Configuration Sources**: Load settings from YAML and JSON files, environment variables, and command-line flags (primarily via `pflag`).
--   **Structured Configuration**: Map configuration settings directly into Go structs, supporting default values defined via struct tags or set by a function, and a finalizer that derives or checks settings after loading.
--   **Pluggable Storage**: Merge values from any backend (database, key-value store, remote service) by implementing the small `Storage` interface. Typed storages keep a config in memory and save it to a file or another storage.
--   **Configuration Precedence**: A well-defined hierarchy ensures that configuration values are applied consistently.
--   **Showing the Config**: Show the loaded config as YAML or as a list of settings, each value noted with where it comes from (file, storage, environment variable, flag, finalizer or default), with secrets masked.
--   **Listing Environment Variables**: List the variables a config accepts, with the settings they set and their current values.
--   **Easy Integration**: Designed for seamless integration into existing Go applications, with explicit support for [cobra](https://github.com/spf13/cobra) and [pflag](https://github.com/spf13/pflag).
+- **Sources**: YAML and JSON files, custom storages, environment variables and command-line flags, applied in a [fixed order](#configuration-precedence) over the defaults.
+- **Structs**: settings map directly into Go structs, with defaults from struct tags or a function, and a finalizer that derives or checks settings after loading.
+- **Pluggable storage**: merge values from any backend (database, key-value store, remote service) by implementing the small `Storage` interface. Typed storages change a config file setting by setting, or keep a config on top of another storage, such as the included bolt database storage.
+- **Showing the config**: as YAML or as a list of settings, each value noted with where it comes from (file, storage, environment variable, flag, finalizer or default), with secrets masked.
+- **Listing environment variables**: the variables a config accepts, with the settings they set and their current values.
+- **cobra and pflag**: bind [cobra](https://github.com/spf13/cobra) and [pflag](https://github.com/spf13/pflag) flags to fields one by one, or all at once by name.
 
 ## Installation
-
-To install the `config` package, use `go get`:
 
 ```sh
 go get github.com/zauberhaus/config
 ```
 
+Requires Go 1.27 or later.
+
 ## Usage
 
-The `config` package provides a simple API to load configurations. Here's an example using `cobra` to define command-line flags and load configuration:
+`config.Load` fills a struct and returns the config file it read, if any. Here with `cobra` flags:
 
 ```go
 package main
@@ -30,7 +29,6 @@ package main
 import (
 	"fmt"
 	"log"
-	"os"
 
 	"github.com/spf13/cobra"
 	"github.com/zauberhaus/config"
@@ -38,8 +36,9 @@ import (
 )
 
 type MyConfig struct {
-	Host string `default:"localhost"`
-	Port int    `default:"3000"`
+	Config string `yaml:"-" json:"-" storage:"-"` // the file given with --config
+	Host   string `default:"localhost"`
+	Port   int    `default:"3000"`
 }
 
 func main() {
@@ -53,77 +52,61 @@ func RootCmd() *cobra.Command {
 		Use:   "my-app",
 		Short: "My application with config",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// Bind Cobra flags to the config struct
-			flagList := flags.NewFlagList(nil)
-			_ = flagList.BindCmdFlag(cmd, "Host", "host")
-			_ = flagList.BindCmdFlag(cmd, "Port", "port")
-
-			// Define config options
-			o := []config.Option{
-				config.WithName("my-app"), // Prefix for environment variables (e.g., MY_APP_HOST)
-				config.WithFlags(flagList),
-			}
-
-			// Optionally, specify a config file via flag or environment variable
-			configFile := os.Getenv("MY_APP_CONFIG_FILE") // Custom env var for config file
-			if cmd.Flags().Changed("config") {
-				if cfgFile, err := cmd.Flags().GetString("config"); err == nil && cfgFile != "" {
-					configFile = cfgFile
+			// bind the flags to the fields of the config
+			fl := flags.NewFlagList(nil)
+			for field, flag := range map[string]string{"Config": "config", "Host": "host", "Port": "port"} {
+				if err := fl.BindCmdFlag(cmd, field, flag); err != nil {
+					return err
 				}
 			}
 
-			if configFile != "" {
-				o = append(o, config.WithFile(configFile))
-			}
-
-			// Load the configuration
-			cfg, loadedFile, err := config.Load[*MyConfig](o...)
+			// the file comes from --config, MY_APP_CONFIG or the search;
+			// MY_APP_HOST and MY_APP_PORT override it, the flags override those
+			cfg, file, err := config.Load[*MyConfig](config.WithName("my-app"), config.WithFlags(fl))
 			if err != nil {
-				return fmt.Errorf("failed to load configuration: %w", err)
+				return fmt.Errorf("load config: %w", err)
 			}
 
-			if loadedFile != "" {
-				fmt.Printf("Configuration loaded from: %s\n", loadedFile)
-			} else {
-				fmt.Println("No configuration file loaded, using defaults and environment variables.")
+			if file != "" {
+				fmt.Printf("Config file: %s\n", file)
 			}
 
-			fmt.Printf("Host: %s\n", cfg.Host)
-			fmt.Printf("Port: %d\n", cfg.Port)
+			fmt.Printf("Host: %s\nPort: %d\n", cfg.Host, cfg.Port)
 
 			return nil
 		},
 	}
 
-	// Define Cobra flags
-	cmd.Flags().StringP("host", "H", "", "Specify the host")
-	cmd.Flags().IntP("port", "P", 0, "Specify the port")
-	cmd.Flags().StringP("config", "c", "", "Path to the configuration file (e.g., config.yaml)")
+	cmd.Flags().StringP("config", "c", "", "config file")
+	cmd.Flags().StringP("host", "H", "", "host")
+	cmd.Flags().IntP("port", "P", 0, "port")
 
 	return cmd
 }
 ```
 
-For more advanced usage, including integration with `pflag` and `cobra`, refer to the `examples/` directory:
--   [`examples/basic`](./examples/basic/README.md)
--   [`examples/cobra`](./examples/cobra/README.md)
--   [`examples/cobra-autobinding`](./examples/cobra-autobinding/README.md)
--   [`examples/pflags`](./examples/pflags/README.md)
--   [`examples/env-list`](./examples/env-list/README.md): the names of the environment variables
--   [`examples/env-values`](./examples/env-values/README.md): the environment variables with their settings and values
--   [`examples/config-show`](./examples/config-show/README.md): the loaded config, each value with its source
+More in the `examples/` directory:
+- [`examples/basic`](./examples/basic/README.md)
+- [`examples/cobra`](./examples/cobra/README.md)
+- [`examples/cobra-autobinding`](./examples/cobra-autobinding/README.md)
+- [`examples/pflags`](./examples/pflags/README.md)
+- [`examples/env-list`](./examples/env-list/README.md): the names of the environment variables
+- [`examples/env-values`](./examples/env-values/README.md): the environment variables with their settings and values
+- [`examples/config-show`](./examples/config-show/README.md): the loaded config, each value with its source
+- [`examples/file-storage`](./examples/file-storage/README.md): a settings command that changes the config file setting by setting
+- [`examples/bolt-storage`](./examples/bolt-storage/README.md): settings in a bolt database, changed setting by setting
 
-## Config File Lookup
+## Config file lookup
 
 `Load` reads at most one config file:
 
-1.  The file given with `config.WithFile`, or else
-2.  the file given with the `--config` flag, or else
-3.  the file named by the `<NAME>_CONFIG` environment variable, or else
-4.  the first file named `<name>.json`, `<name>.yaml` or `<name>.yml` found in these directories, in this order:
-    1.  the directories given with `config.WithPaths`,
-    2.  the current working directory, **only** with `config.WithWorkingDir(true)`,
-    3.  the home directory.
+1. The file given with `config.WithFile`, or else
+2. the file given with the `--config` flag, or else
+3. the file named by the `<NAME>_CONFIG` environment variable, or else
+4. the first file named `<name>.json`, `<name>.yaml` or `<name>.yml` found in these directories, in this order:
+   1. the directories given with `config.WithPaths`,
+   2. the current working directory, **only** with `config.WithWorkingDir(true)`,
+   3. the home directory.
 
 `<name>` is the name given with `config.WithName`, or `config` without one. `config.WithExtension` and `config.WithExtensions` change the accepted file extensions. A file given with `--config` or the environment variable that exists but has another extension is detected by its content.
 
@@ -165,10 +148,10 @@ The current working directory isn't searched by default. Otherwise a config file
 
 ### File checks
 
--   Paths with a `..` element (e.g. `../app.yaml`) are rejected. Dots inside a name (`app..v2.yaml`) are fine.
--   The config file must be a regular file.
--   A file that is writable by others (e.g. mode `0666`) is rejected, unless `config.WithWorldWritable(true)` is set. This check is skipped on Windows.
--   A file found in a search directory may be a symlink, but only to a file inside that directory. A file given with `WithFile`, `--config` or `<NAME>_CONFIG` may point anywhere.
+- Paths with a `..` element (e.g. `../app.yaml`) are rejected. Dots inside a name (`app..v2.yaml`) are fine.
+- The config file must be a regular file.
+- A file that is writable by others (e.g. mode `0666`) is rejected, unless `config.WithWorldWritable(true)` is set. This check is skipped on Windows.
+- A file found in a search directory may be a symlink, but only to a file inside that directory. A file given with `WithFile`, `--config` or `<NAME>_CONFIG` may point anywhere.
 
 ### Values in error messages
 
@@ -187,19 +170,23 @@ cfg, file, err := config.Load[*Config](config.WithName("my-app"), config.StrictF
 - Types with their own `UnmarshalJSON` or `UnmarshalYAML` method have to check their keys themselves.
 - Environment variables are not affected. Use `config.Strict` to reject unknown ones.
 
-## Configuration Precedence
+## Configuration precedence
 
-When multiple configuration sources are defined, `config` resolves values based on a strict order of precedence, from lowest to highest:
+Each source overrides the ones before it:
 
-1.  **Default values in the struct**: Values specified using the `default:"value"` struct tag, then those set by the function passed with [`config.WithDefaults`](#computed-defaults). An invalid default (e.g. `default:"abc"` on an `int`) makes `Load` return an error.
-2.  **Configuration files**: Settings loaded from YAML or JSON files (e.g., `config.yaml`, `app.json`).
-3.  **Storage**: Values returned by a custom [`Storage`](#custom-storage) passed with `config.WithStorage`.
-4.  **Environment variables**: Values provided via environment variables (e.g., `MY_APP_HOST`, `MY_APP_PORT`).
-5.  **Command-line flags**: Values passed as command-line arguments (e.g., `--host`, `-P`) and bound one by one with `flags.NewFlagList` and `BindCmdFlag`, or all at once by name with `flags.FromCommand(cmd, idx)`: every flag whose name matches a field (`--host` → `Host`, `--sub-name` → `Sub.Name`) is bound, other flags are skipped. A `flag` tag overrides the name: with `flag:"addr"` only `--addr` sets the field, with `flag:"-"` no flag is bound to it by name. A custom `pflag.Value` (e.g. an enum registered with `cmd.Flags().Var`) whose variable has the type of the field sets the field directly; otherwise its `String()` is parsed into the field.
+1. **Default values in the struct**: Values specified using the `default:"value"` struct tag, then those set by the function passed with [`config.WithDefaults`](#computed-defaults). An invalid default (e.g. `default:"abc"` on an `int`) makes `Load` return an error.
+2. **Configuration files**: Settings loaded from YAML or JSON files (e.g., `config.yaml`, `app.json`).
+3. **Storage**: Values returned by a custom [`Storage`](#custom-storage) passed with `config.WithStorage`.
+4. **Environment variables**: Values provided via environment variables (e.g., `MY_APP_HOST`, `MY_APP_PORT`).
+5. **Command-line flags**: Values passed as command-line arguments (e.g., `--host`, `-P`), only those given on the command line.
 
 A function passed with [`config.WithFinalizer`](#finalizer) runs last, on the result.
 
-This order ensures that command-line flags always override environment variables, which in turn override storage and configuration file settings, and finally, struct defaults provide a baseline.
+Flags are bound one by one with `flags.NewFlagList` and `BindCmdFlag`, or all at once by name with `flags.FromCommand(cmd, idx)`:
+
+- Every flag whose name matches a field (`--host` → `Host`, `--sub-name` → `Sub.Name`) is bound; other flags are skipped.
+- A `flag` tag overrides the name: with `flag:"addr"` only `--addr` sets the field, with `flag:"-"` no flag is bound to it by name.
+- A custom `pflag.Value` (e.g. an enum registered with `cmd.Flags().Var`) whose variable has the type of the field sets the field directly; otherwise its `String()` is parsed into the field.
 
 To find out which source a setting finally came from, pass `config.WithSources`; see [Showing the config](#showing-the-config).
 
@@ -273,18 +260,18 @@ err = flags.SetFlags(cfg, fl, flags.WithCallback(func(path, flag string) {
 
 With `Load`, use `config.WithSources` instead: it is built on these callbacks.
 
-## Environment Variables
+## Environment variables
 
 Environment variable names are built from the name given with `config.WithName` and the field names of the config struct:
 
--   The name is the prefix: `my-app` → `MY_APP_`. Without a name, there is no prefix.
--   Field names are converted to SNAKE_CASE and joined with `_`: `Server.ListenAddress` → `MY_APP_SERVER_LISTEN_ADDRESS`.
--   `env:"NAME"` replaces the field name: ``Database Database `env:"DB"` `` → `MY_APP_DB_HOST`.
--   `env:"-"` adds no name for the field itself, its fields are added to the parent: `MY_APP_HOST` instead of `MY_APP_COMMON_HOST`.
--   `env:"--"` excludes the field and everything below it.
--   Two fields with the same name (e.g. `Host` and a `Host` field of an `env:"-"` struct) make `Load` return an error.
--   Slice and map elements use an index or key in brackets: `MY_APP_ENDPOINTS[0]_NAME`, `MY_APP_LABELS[team]`. Map keys are lowercased.
--   `MY_APP_CONFIG` (`config.ConfigEnv`) is reserved for the [config file](#config-file-lookup): it doesn't set a field named `Config`. With `env.Set` directly, `env.WithIgnore` skips variables like this.
+- The name is the prefix: `my-app` → `MY_APP_`. Without a name, there is no prefix.
+- Field names are converted to SNAKE_CASE and joined with `_`: `Server.ListenAddress` → `MY_APP_SERVER_LISTEN_ADDRESS`.
+- `env:"NAME"` replaces the field name: ``Database Database `env:"DB"` `` → `MY_APP_DB_HOST`.
+- `env:"-"` adds no name for the field itself, its fields are added to the parent: `MY_APP_HOST` instead of `MY_APP_COMMON_HOST`.
+- `env:"--"` excludes the field and everything below it.
+- Two fields with the same name (e.g. `Host` and a `Host` field of an `env:"-"` struct) make `Load` return an error.
+- Slice and map elements use an index or key in brackets: `MY_APP_ENDPOINTS[0]_NAME`, `MY_APP_LABELS[team]`. Map keys are lowercased.
+- `MY_APP_CONFIG` (`config.ConfigEnv`) is reserved for the [config file](#config-file-lookup): it doesn't set a field named `Config`. With `env.Set` directly, `env.WithIgnore` skips variables like this.
 
 ### Listing environment variables
 
@@ -368,7 +355,11 @@ data, err := v.YAML()
 list := v.Settings() // []view.Setting{{Key: "host", Value: "example.com", Note: "file"}, ...}
 ```
 
-The comments are aligned in one column (lines longer than `view.MaxCommentColumn` keep theirs after one space). A value no source set is noted `default`, or `not set` if it is null, `""` or empty. When more than one source sets a setting, the last one applied wins, as in [Configuration Precedence](#configuration-precedence); a whole list set by a variable (`MY_APP_TAGS=a,b`) replaces the items the file set. An empty mapping in the file (`p2: {}`) doesn't count as setting what is below it. `source.Sources` can also be read directly: `src.Get("log.level")` returns the source of a setting, `src.Keys()` all the settings recorded. Without sources, `view.WithDefaults(setter)` marks the values equal to their default instead: that of the `default` tag, then of `setter` (pass the one given to `config.WithDefaults`, or `nil`).
+- The comments are aligned in one column; lines longer than `view.MaxCommentColumn` keep theirs after one space.
+- A value no source set is noted `default`, or `not set` if it is null, `""` or empty.
+- When more than one source sets a setting, the last one applied wins, as in [Configuration precedence](#configuration-precedence). A whole list set by a variable (`MY_APP_TAGS=a,b`) replaces the items the file set. An empty mapping in the file (`p2: {}`) doesn't count as setting what is below it.
+- `source.Sources` can also be read directly: `src.Get("log.level")` returns the source of a setting, `src.Keys()` all the settings recorded.
+- Without sources, `view.WithDefaults(setter)` marks the values equal to their default instead: that of the `default` tag, then of `setter` (pass the one given to `config.WithDefaults`, or `nil`).
 
 Rules of the application go on top. Settings are named by their YAML keys; `*` stands for every key of a mapping or item of a list, and list items can be given as `sinks.0` or `sinks[0]`:
 
@@ -382,7 +373,7 @@ v.NotSet("tls.cert", "tls.key")
 
 See [`examples/config-show`](./examples/config-show/README.md) for a complete example.
 
-## Custom Storage
+## Custom storage
 
 Use `config.WithStorage` to load values from a source other than a file, such as a database or a key-value store. A storage implements the `types.Storage` interface (`github.com/zauberhaus/config/pkg/types`):
 
@@ -430,11 +421,11 @@ func (m memStorage) Delete(_ context.Context, key string) error {
 }
 
 func main() {
-	storage := memStorage{"host": "db.example.com", "sub.name": "from-storage"}
+	st := memStorage{"host": "db.example.com", "sub.name": "from-storage"}
 
 	cfg, _, err := config.Load[*MyConfig](
 		config.WithName("my-app"),
-		config.WithStorage(storage),
+		config.WithStorage(st),
 	)
 	if err != nil {
 		log.Fatal(err)
@@ -444,25 +435,24 @@ func main() {
 }
 ```
 
-
 ### Typed storages
 
-The `storage` package (`github.com/zauberhaus/config/pkg/storage`) has storages that keep a typed config in memory. They implement `storage.ConfigStorage`, a `types.Storage` with two more methods:
+The `storage` package (`github.com/zauberhaus/config/pkg/storage`) has two storages that keep a typed config: the file storage and the config storage. `pkg/storage/bolt` adds a bolt database storage. All of them are `types.Storage`s, so any of them can be passed to `config.WithStorage`. Their `Get`, `Set` and `Delete` take the keys `All` returns, as described above (field names in any case), and `All` leaves out fields tagged `env:"--"`.
+
+**File storage.** `storage.NewFileStorage` loads a config file with `config.Load` and the options, so defaults apply. It has no `Save`: `Set` and `Delete` write each change to the file at once. It implements `storage.FileStorage`:
 
 ```go
-type ConfigStorage interface {
+type FileStorage[P ~*T, T any] interface {
 	types.Storage
 
-	Load(ctx context.Context) error // load again, dropping unsaved changes
-	Save(ctx context.Context) error // write the config back
+	Change(ctx context.Context, cfg P, fields ...string) error // several fields, one write
+	Load(ctx context.Context) error                            // load again from the file
+	Config() P                                                 // a copy of the config
+	ReadOnly() bool
+	Path() string        // the config file, "" if there is none yet
+	DefaultPath() string // the file the first change creates
 }
 ```
-
-`Get`, `Set` and `Delete` work on the config in memory, with the paths `lookup` uses; `Delete` sets a value to its zero value, or removes a map key. `All` returns every value of the config by path, leaving out fields tagged `env:"--"`. Nothing is written until `Save`.
-
-**File storage.** `storage.NewFileStorage` loads a config file with `config.Load` and the options, so defaults apply. A file given with `config.WithFile` has to exist, as for `config.Load`.
-
-If the search finds no file, the storage starts with the defaults and nothing is created until `Save`. It then creates the first default file, with mode `0600`: the config name (`config.WithName`, default `config`) with the first extension (`config.WithExtension` or `config.WithExtensions`, default `.json`), in the first search directory that exists (see `config.ConfigPaths`). A file created there in the meantime isn't overwritten. `Path()` is empty until then. `Save` writes the whole config back to that file, as YAML or JSON by its file type, keeping the file's mode.
 
 ```go
 import "github.com/zauberhaus/config/pkg/storage"
@@ -472,27 +462,80 @@ if err != nil {
 	return err
 }
 
-if err := s.Set(ctx, "host", "db.example.com"); err != nil {
-	return err
-}
-
-err = s.Save(ctx) // writes the file
+err = s.Set(ctx, "host", "db.example.com") // written to the file
+err = s.Delete(ctx, "port")                // removed from the file: the default again
 
 // the storage as a source of another Load: its values replace the defaults
 cfg, _, err := config.Load[*MyConfig](config.WithName("my-app"), config.WithStorage(s))
 ```
 
-- `Load` runs `config.Load` again, so environment variables or flags in the options end up in the config, and `Save` writes them to the file.
-- `Load` checks if the file is writable or, without a file, if `Save` can create the default file. If not, `ReadOnly()` is true and `Save` returns `storage.ErrReadOnly`; `Get`, `Set` and `Delete` still work in memory.
-- Comments and the order of keys in the file are not kept.
+- `All`, `Get` and `Config` give the config with all its sources: the file over the defaults, and the environment variables, the flags and the finalizer over the file. A value `Set` writes that an environment variable or a flag sets too isn't the one `Get` then returns.
+- The file is edited, not written anew: a change sets the settings it gives a new value and removes those it removes (a map entry). The rest of the file stays as it was, with its comments, the order of its keys and the style of its values, so the defaults, environment variables and flags aren't written into it. New keys go at the end.
+- `Delete` removes the settings it changes from the file, so they get their defaults again.
+- Before the file is replaced, the config is loaded with the new file and all the options. If that fails (a finalizer that checks the config, say), the file is left as it was, the change is dropped, and the error wraps `storage.ErrInvalid`. Otherwise the file is replaced at once, keeping its mode, and the config is loaded again.
+- A file given with `config.WithFile` has to exist, as for `config.Load`, unless the option `config.OptionalFile` is given: then `config.Load` and the storage go on without it, and the first `Set` creates it with its directory (mode `0700`; the file `0600`). Use it for an app's own settings file before the first change.
+- If the search finds no file, the storage starts with the defaults and the first `Set` creates the first default file, with mode `0600`: the config name (`config.WithName`, default `config`) with the first extension (`config.WithExtension` or `config.WithExtensions`, default `.json`), in the first search directory that exists (see `config.ConfigPaths`). `Path()` is empty until then; `DefaultPath()` names that file, or is empty if there is no directory to create it in.
+- `Change(ctx, cfg, fields...)` writes the given fields of `cfg` with one write, validated together, so a state between them may fail the config (a certificate set before its key, say). A field `cfg` doesn't have, such as a removed map entry, is removed from the file. Without fields, nothing is written. If the config fails with the changes, nothing is written. `Config()` returns a copy, so change that and pass it in:
 
-**Config storage.** `storage.NewConfigStorage` keeps a typed config on top of any other storage: it loads the config from the storage's `All`, and `Save` sets each value of the config in the storage. Defaults are not applied.
+  ```go
+  cfg := s.Config()
+  cfg.TLS.Cert, cfg.TLS.Key = "client.crt", "client.key"
+  err := s.Change(ctx, cfg, "tls.cert", "tls.key")
+  ```
+
+- `Load` loads the config again, with the file as it is now. It checks if the file is writable or, without a file, if the default file can be created. If not, `ReadOnly()` is true and `Set` and `Delete` return `storage.ErrReadOnly`.
+
+See [`examples/file-storage`](./examples/file-storage/README.md) for a complete example.
+
+**Config storage.** `storage.NewConfigStorage` keeps a typed config on top of any other storage: it loads the config from the storage's `All`, and `Save` sets each value of the config in the storage. Defaults are not applied. It implements `storage.ConfigStorage`:
+
+```go
+type ConfigStorage[P ~*T, T any] interface {
+	types.Storage
+
+	Load(ctx context.Context) error // load again, dropping unsaved changes
+	Save(ctx context.Context) error // write the config back
+	Config() P
+	ReadOnly() bool
+}
+```
 
 ```go
 s, err := storage.NewConfigStorage[*MyConfig](ctx, backend)
 ```
 
-`Save` only sets values: keys the config doesn't have any more, such as a removed map entry or list item, stay in the backing storage and come back with the next `Load`.
+`Get`, `Set` and `Delete` work on the config in memory; `Delete` sets a value to its zero value, or removes a map key. Nothing is written until `Save`, which only sets values: keys the config doesn't have any more, such as a removed map entry or list item, stay in the backing storage and come back with the next `Load`.
+
+A whole list or map the backing storage returns as JSON decodes it (`[]any`, `map[string]any`) is converted to the type of its field through YAML, as a config file sets it.
+
+**Bolt storage.** The package `github.com/zauberhaus/config/pkg/storage/bolt` has a `types.Storage` in a bucket of a [bolt](https://github.com/etcd-io/bbolt) database, and a config storage on top of it. The caller opens and closes the database:
+
+```go
+import (
+	bbolt "go.etcd.io/bbolt"
+
+	"github.com/zauberhaus/config/pkg/storage/bolt"
+)
+
+db, err := bbolt.Open("/var/lib/my-app/config.db", 0o600, &bbolt.Options{Timeout: time.Second})
+if err != nil {
+	return err
+}
+defer db.Close()
+
+s, err := bolt.NewConfigStorage[*MyConfig](ctx, db, "config") // storage.ConfigStorage
+err = s.Set(ctx, "port", 9000)
+err = s.Save(ctx) // one entry per setting: port, tags/[0], labels/[team], ...
+
+// or the plain storage, e.g. as a source of Load
+st, err := bolt.New(db, "config")
+cfg, _, err := config.Load[*MyConfig](config.WithName("my-app"), config.WithStorage(st))
+```
+
+- `New` creates the bucket unless the database is read-only. Each part of a key but the last is a nested bucket, the last an entry: `db.host` is the entry `host` in the bucket `db`, `labels[team]` the entry `[team]` in the bucket `labels` (map keys and indexes keep their brackets). `All` joins the names to keys again. A value is JSON encoded, as YAML encodes it: a struct by its `yaml` tags, a `time.Duration` as `1m0s`. `All` and `Get` return numbers as `int64` or `float64`, lists as `[]any` and maps as `map[string]any`; `Get` of a missing key returns an error wrapping `bolt.ErrNotFound`.
+- `Set` replaces the values below its key (`Set("tags", list)` replaces `tags[0]`, ...) and a value on the way to it. `Delete` removes the key and the values below it (`labels` removes the bucket `labels`), and the buckets that leaves empty. The config storage's `Save` doesn't delete keys, only a map or list it empties is replaced as a whole, so to remove one map entry or list item from the database, `Delete` it in the plain storage.
+- Each `Set` and `Delete` is a transaction of its own.
+- The config storage applies no defaults and its `Save` writes every setting, an empty one too, which then overrides the default when the bucket is a source of `config.Load`. To keep the defaults, write the settings you change one by one, as [`examples/bolt-storage`](./examples/bolt-storage/README.md) does.
 
 **Fields that aren't stored.** Tag a field with `storage:"-"` to keep it out of the config file and storages, for example a secret that only comes from an environment variable, or state that's only valid at runtime:
 
@@ -507,30 +550,24 @@ type MyConfig struct {
 ```
 
 - `config.Load` doesn't read the field from the config file or from a storage given with `config.WithStorage`, and doesn't record them as its source. It keeps its default, and environment variables and flags still set it.
-- `Save` of the file storage doesn't write it: the key is left out of the YAML or JSON file. The config storage doesn't load it from or save it to the backing storage.
-- `Set` and `Get` still change and read it in memory, and `All` still returns it (unless it's also tagged `env:"--"`).
-- The tag works anywhere in the config, also on fields of list items and map values. A type with its own `MarshalYAML`, `MarshalJSON` or `MarshalText` method is written as it marshals itself.
+- `Set` and `Delete` of the file storage return an error wrapping `storage.ErrUnstored` for the field, and for a value above it that would change it; the file isn't changed. The config storage doesn't load it from or save it to the backing storage, but `Set` and `Get` still change and read it in memory.
+- `All` still returns it (unless it's also tagged `env:"--"`).
+- The tag works anywhere in the config, also on fields of list items and map values.
 
-**Empty settings.** With the option `config.OmitEmpty`, `Save` of the file storage leaves the empty settings out of the file, so that `Load` gives them their defaults again: a zero value (an empty string, `false`, `0`, `null`), an empty list or map, and a struct with nothing else left. A map entry stays, as its key is a setting. Tag a field with `storage:"keepempty"` to keep it when its empty value isn't its default, for example an empty list that turns a default list off:
+**Empty settings.** With the option `config.OmitEmpty`, `Set` of the file storage leaves an empty value (`""`, `false`, `0`, `null`, an empty list or map) out of the file when its default is empty too, so the file holds only what differs from the defaults. A struct left empty is removed; a map entry stays, as `{}`, since its key is a setting. An empty value over a non-empty default is written, so `Get` returns what `Set` set. Use `Delete` to reset a setting to its default:
 
 ```go
 type MyConfig struct {
-	Store string   `yaml:"store" default:"keys"`        // left out when empty: keys again
-	Flags []string `yaml:"flags" storage:"keepempty"`   // flags: [] stays
+	Pins  string   `yaml:"pins"`                  // Set "" removes it
+	Flags []string `yaml:"flags" default:"[\"a\"]"` // Set [] writes flags: [], turning a off
 }
 
 s, err := storage.NewFileStorage[*MyConfig](ctx, config.WithFile(path), config.OmitEmpty)
 ```
 
-Without the option `Save` writes every setting.
+Without the option an empty value is written to the file like any other.
 
-**A file to be.** A file given with `config.WithFile` has to exist, unless the option `config.OptionalFile` is given: then `Load` gives the config without it, and `Save` of the file storage creates it, with its directory (mode `0700`; the file `0600`). Use it for an app's own settings file before the first save:
-
-```go
-s, err := storage.NewFileStorage[*Settings](ctx, config.WithFile(path), config.OptionalFile)
-```
-
-**Read-only fields.** Tag a field with `readonly:"true"` so the config storage can't change it, for example an ID that's assigned once:
+**Read-only fields.** Tag a field with `readonly:"true"` so the storages can't change it, for example an ID that's assigned once:
 
 ```go
 type MyConfig struct {
@@ -542,9 +579,31 @@ type MyConfig struct {
 }
 ```
 
-- `Set` and `Delete` of the config storage return an error wrapping `storage.ErrReadonly` for the field and anything below it, and change nothing. Setting a value above it (e.g. `members[m1]` or `members`) also fails if it would change a read-only value. New entries, such as `members[m2]`, can still be added, and entries can be removed.
-- The field is still loaded from and saved to the backing storage. `config.Load`, the file storage, environment variables and flags aren't affected.
+- `Set` and `Delete` of the file storage and the config storage return an error wrapping `storage.ErrReadonlyField` for the field and anything below it, and change nothing. Setting a value above it (e.g. `members[m1]` or `members`) also fails if it would change a read-only value. New entries, such as `members[m2]`, can still be added, and entries can be removed.
+- The field is still loaded from the file and the backing storage, and saved to the backing storage. `config.Load`, environment variables and flags aren't affected.
 - The index marks the field, and everything below it, with `Readonly`. `index.IsReadonly` checks a path.
+
+## Mocks for tests
+
+The storage interfaces come with [gomock](https://github.com/uber-go/mock) mocks, generated with [mockgen](https://github.com/zauberhaus/mockgen), which also handles generic interfaces: `types.NewMockStorage`, `storage.NewMockConfigStorage` and `storage.NewMockFileStorage`. They are typed (`-typed`), so `Return` and `DoAndReturn` take the method's own types:
+
+```go
+import (
+	"go.uber.org/mock/gomock"
+
+	"github.com/zauberhaus/config/pkg/types"
+)
+
+ctrl := gomock.NewController(t)
+st := types.NewMockStorage(ctrl)
+st.EXPECT().All(gomock.Any()).Return(map[string]any{"host": "mock.host.com"}, nil)
+
+cfg, _, err := config.Load[*MyConfig](config.WithStorage(st))
+
+fs := storage.NewMockFileStorage[*MyConfig](ctrl) // T is inferred from P
+```
+
+Run `go generate ./...` after changing an interface.
 
 ## License
 

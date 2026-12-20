@@ -3,11 +3,11 @@
 // Zauberhaus licenses this file to you under the Apache 2.0 License.
 // See the LICENSE file in the project root for more information.
 
-//go:generate go tool mockgen --typed --write_package_comment=false -destination=storage_mock.go -source=$GOFILE -package=$GOPACKAGE
+//go:generate go run github.com/zauberhaus/mockgen@latest --typed --write_package_comment=false -destination=config_storage_mock.go -source=$GOFILE -package=$GOPACKAGE
 
-// Package storage has storages for config.WithStorage that keep a typed
-// config in memory: Get, Set and Delete change it, Save writes it to where it
-// was loaded from and Load loads it again.
+// Package storage provides typed config storages: the file storage writes
+// each change to its file at once, the config storage keeps changes in
+// memory until Save.
 package storage
 
 import (
@@ -21,7 +21,7 @@ import (
 type ConfigStorage[P ~*T, T any] interface {
 	types.Storage
 
-	// Load loads the config again and drops the changes that aren't saved.
+	// Load reloads the config, dropping unsaved changes.
 	// The config is kept if it fails.
 	Load(ctx context.Context) error
 	// Save writes the config to where it was loaded from.

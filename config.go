@@ -54,14 +54,12 @@ func DefaultConfigFile(options ...Option) (string, error) {
 // the working directory with WithWorkingDir, and the home directory. They are
 // listed whether they exist or not. Load doesn't search them if the file is
 // given with WithFile, --config or <NAME>_CONFIG (see DefaultConfigFile).
-func ConfigPaths(options ...Option) ([]string, error) {
-	o := &ConfigOptions{}
-	for _, opt := range options {
-		opt.Set(o)
+func ConfigPaths(options *ConfigOptions) ([]string, error) {
+	if options == nil {
+		options = GetConfigOptions()
 	}
 
-	paths, _, err := o.searchPaths()
-
+	paths, _, err := options.searchPaths()
 	return paths, err
 }
 

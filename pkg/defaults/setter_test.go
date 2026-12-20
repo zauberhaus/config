@@ -23,7 +23,7 @@ type cfg struct {
 
 func TestSet_Tags(t *testing.T) {
 	c := &cfg{}
-	require.NoError(t, defaults.Set(c, nil))
+	require.NoError(t, defaults.Set(c))
 	assert.Equal(t, &cfg{Host: "localhost", Port: 8080}, c)
 }
 

@@ -55,14 +55,14 @@ func TestConfigStorage_Readonly(t *testing.T) {
 	assert.Equal(t, "a0", cfg.Sub.A)
 
 	for _, key := range []string{"id", "ID", "sub", "sub.a", "members[m1].id", "list[0].id"} {
-		require.ErrorIs(t, s.Set(ctx, key, "x"), storage.ErrReadonly, key)
-		require.ErrorIs(t, s.Delete(ctx, key), storage.ErrReadonly, key)
+		require.ErrorIs(t, s.Set(ctx, key, "x"), storage.ErrReadonlyField, key)
+		require.ErrorIs(t, s.Delete(ctx, key), storage.ErrReadonlyField, key)
 	}
 
 	// a value above a read-only field that would change it
-	require.ErrorIs(t, s.Set(ctx, "members[m1]", roMember{ID: "x", Name: "n"}), storage.ErrReadonly)
-	require.ErrorIs(t, s.Set(ctx, "members", map[string]roMember{"m1": {ID: "x"}}), storage.ErrReadonly)
-	require.ErrorIs(t, s.Set(ctx, "list[0]", &roMember{ID: "x"}), storage.ErrReadonly)
+	require.ErrorIs(t, s.Set(ctx, "members[m1]", roMember{ID: "x", Name: "n"}), storage.ErrReadonlyField)
+	require.ErrorIs(t, s.Set(ctx, "members", map[string]roMember{"m1": {ID: "x"}}), storage.ErrReadonlyField)
+	require.ErrorIs(t, s.Set(ctx, "list[0]", &roMember{ID: "x"}), storage.ErrReadonlyField)
 
 	assert.Equal(t, &roConfig{
 		Host:    "h",

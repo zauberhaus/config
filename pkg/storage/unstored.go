@@ -16,7 +16,6 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/zauberhaus/config/pkg/index"
 	"github.com/zauberhaus/config/pkg/types"
 )
 
@@ -26,116 +25,8 @@ var (
 	textMarshaler = reflect.TypeFor[encoding.TextMarshaler]()
 )
 
-// field is a key of a struct in a config file.
-type field struct {
-	typ       reflect.Type
-	unstored  bool
-	keepEmpty bool
-}
-
-// withoutUnstored removes the keys of the fields with the tag storage:"-"
-// from data, cfg encoded as the file type ft, and with omitEmpty those of
-// the empty values (see config.OmitEmpty). The rest of data keeps its
-// order.
-func withoutUnstored(data []byte, t reflect.Type, ft types.FileType, omitEmpty bool) ([]byte, error) {
-	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return nil, err
-	}
-
-	prune(&doc, t, ft, omitEmpty)
-
-	if ft == types.YAML {
-		var buf bytes.Buffer
-
-		enc := yaml.NewEncoder(&buf)
-		enc.SetIndent(2)
-
-		if err := enc.Encode(&doc); err != nil {
-			return nil, err
-		}
-
-		if err := enc.Close(); err != nil {
-			return nil, err
-		}
-
-		return buf.Bytes(), nil
-	}
-
-	// JSON, read as YAML
-	var compact bytes.Buffer
-	if err := writeJSON(&compact, &doc); err != nil {
-		return nil, err
-	}
-
-	var buf bytes.Buffer
-	if err := json.Indent(&buf, compact.Bytes(), "", "  "); err != nil {
-		return nil, err
-	}
-
-	buf.WriteByte('\n')
-
-	return buf.Bytes(), nil
-}
-
-// prune removes the keys of the fields with the tag storage:"-" from n, a
-// value of type t, and with omitEmpty those of the empty values (see
-// config.OmitEmpty). A value that marshals itself is kept as it is.
-func prune(n *yaml.Node, t reflect.Type, ft types.FileType, omitEmpty bool) {
-	if n.Kind == yaml.DocumentNode {
-		for _, c := range n.Content {
-			prune(c, t, ft, omitEmpty)
-		}
-
-		return
-	}
-
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-
-	if (!omitEmpty && !index.HasUnstored(t)) || marshalsItself(t) {
-		return
-	}
-
-	switch {
-	case n.Kind == yaml.MappingNode && t.Kind() == reflect.Struct:
-		fields := fieldsOf(t, ft)
-		content := n.Content[:0]
-
-		for i := 0; i+1 < len(n.Content); i += 2 {
-			f, ok := fields[n.Content[i].Value]
-			if ok && f.unstored {
-				continue
-			}
-
-			if ok {
-				prune(n.Content[i+1], f.typ, ft, omitEmpty)
-			}
-
-			if omitEmpty && !(ok && f.keepEmpty) && isEmpty(n.Content[i+1]) {
-				continue
-			}
-
-			content = append(content, n.Content[i], n.Content[i+1])
-		}
-
-		n.Content = content
-
-	case n.Kind == yaml.MappingNode && t.Kind() == reflect.Map:
-		for i := 1; i < len(n.Content); i += 2 {
-			prune(n.Content[i], t.Elem(), ft, omitEmpty)
-		}
-
-	case n.Kind == yaml.SequenceNode && (t.Kind() == reflect.Slice || t.Kind() == reflect.Array):
-		for _, c := range n.Content {
-			prune(c, t.Elem(), ft, omitEmpty)
-		}
-	}
-}
-
-// isEmpty is true if n is an empty value: null, an empty string, false, a
-// zero number, or an empty list or map.
+// isEmpty reports whether n is null, "", false, zero, or an empty list or
+// map.
 func isEmpty(n *yaml.Node) bool {
 	switch n.Kind {
 	case yaml.MappingNode, yaml.SequenceNode:
@@ -170,18 +61,15 @@ func marshalsItself(t reflect.Type) bool {
 	return false
 }
 
-// fieldsOf are the fields of the struct t by their keys in a file of type
-// ft, with those of inlined (YAML) or embedded (JSON) structs. A field of
-// the struct itself wins over one of an embedded struct with the same key.
-func fieldsOf(t reflect.Type, ft types.FileType) map[string]field {
-	fields := map[string]field{}
+// fieldsOf returns the field types of struct t by key for file type ft,
+// including inlined or embedded ones. Direct fields win over embedded ones.
+func fieldsOf(t reflect.Type, ft types.FileType) map[string]reflect.Type {
+	fields := map[string]reflect.Type{}
 
 	var embedded []reflect.StructField
 
 	for i := range t.NumField() {
 		f := t.Field(i)
-		unstored := f.Tag.Get(index.StorageTag) == "-"
-		keepEmpty := index.IsKeepEmpty(f)
 
 		key, inline, ok := keyOf(f, ft)
 		if !ok {
@@ -193,7 +81,7 @@ func fieldsOf(t reflect.Type, ft types.FileType) map[string]field {
 			continue
 		}
 
-		fields[key] = field{typ: f.Type, unstored: unstored, keepEmpty: keepEmpty}
+		fields[key] = f.Type
 	}
 
 	for _, f := range embedded {
@@ -204,7 +92,6 @@ func fieldsOf(t reflect.Type, ft types.FileType) map[string]field {
 
 		for k, v := range fieldsOf(et, ft) {
 			if _, ok := fields[k]; !ok {
-				v.unstored = v.unstored || f.Tag.Get(index.StorageTag) == "-"
 				fields[k] = v
 			}
 		}
@@ -213,8 +100,8 @@ func fieldsOf(t reflect.Type, ft types.FileType) map[string]field {
 	return fields
 }
 
-// keyOf is the key of f in a file of type ft, or inline if its fields are
-// those of its struct. It's false if f isn't in the file.
+// keyOf returns the key of f for file type ft, whether it is inlined, and
+// false if f isn't written to the file.
 func keyOf(f reflect.StructField, ft types.FileType) (key string, inline, ok bool) {
 	et := f.Type
 	for et.Kind() == reflect.Pointer {
@@ -253,7 +140,7 @@ func keyOf(f reflect.StructField, ft types.FileType) (key string, inline, ok boo
 	}
 }
 
-// writeJSON writes n, JSON read as YAML, as compact JSON.
+// writeJSON writes n, JSON parsed as YAML, as compact JSON.
 func writeJSON(buf *bytes.Buffer, n *yaml.Node) error {
 	switch n.Kind {
 	case yaml.DocumentNode:
@@ -316,7 +203,7 @@ func writeJSON(buf *bytes.Buffer, n *yaml.Node) error {
 	return nil
 }
 
-// writeString writes s as a JSON string, escaped as encode escapes it.
+// writeString writes s as a JSON string, escaped like encoding/json.
 func writeString(buf *bytes.Buffer, s string) error {
 	data, err := json.Marshal(s)
 	if err != nil {

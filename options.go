@@ -53,6 +53,21 @@ func (f optionFunc) Set(o *ConfigOptions) {
 	f(o)
 }
 
+func GetConfigOptions(options ...Option) *ConfigOptions {
+	o := &ConfigOptions{}
+
+	err := defaults.Set(o)
+	if err != nil {
+		panic(err)
+	}
+
+	for _, opt := range options {
+		opt.Set(o)
+	}
+
+	return o
+}
+
 // WithParserHooks parses the values of the storage, the environment and the
 // flags into types the parser doesn't know, such as an interface type. It
 // adds to the hooks of an earlier WithParserHooks.
@@ -188,21 +203,18 @@ var StrictFile Option = optionFunc(func(o *ConfigOptions) {
 	o.StrictFile = true
 })
 
-// OmitEmpty makes Save of the file storage leave the empty settings out of
-// the config file: a zero value (an empty string, false, 0, null), an empty
-// list or map, and a struct with nothing else left, so that Load gives them
-// their defaults again. A map entry stays, it is a setting by its key; so
-// does a field with the tag storage:"keepempty", whose empty value isn't its
-// default (such as an empty list that turns a default list off).
+// OmitEmpty makes Set of the file storage leave an empty value out of the
+// file if its default is empty too. An empty value over a non-empty default
+// is written; Delete resets a setting to its default.
 var OmitEmpty Option = optionFunc(func(o *ConfigOptions) {
 	o.OmitEmpty = true
 })
 
 // OptionalFile lets the file given with WithFile be missing: Load then
 // gives the config without it (the defaults and the other sources), and
-// Save of the file storage creates it, with its directory (mode 0700). Such
-// a file is a config to be, as an app's own settings file before the first
-// save.
+// the first Set of the file storage creates it, with its directory (mode
+// 0700). Such a file is a config to be, as an app's own settings file before
+// the first change.
 var OptionalFile Option = optionFunc(func(o *ConfigOptions) {
 	o.OptionalFile = true
 })
@@ -243,5 +255,15 @@ func WithDefaults(s defaults.Setter) Option {
 func WithFinalizer(s defaults.Setter) Option {
 	return optionFunc(func(o *ConfigOptions) {
 		o.Finalizer = s
+	})
+}
+
+func WithOptions(s *ConfigOptions) Option {
+	return optionFunc(func(o *ConfigOptions) {
+		if s == nil {
+			return
+		}
+
+		*o = *s
 	})
 }

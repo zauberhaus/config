@@ -20,8 +20,8 @@ words:
   - gobeam
   - gocover
   - GOFILE
-  - gomock
   - GOPACKAGE
+  - gomock
   - gotest
   - gotestfmt
   - gotesttools

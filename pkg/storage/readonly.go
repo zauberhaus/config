@@ -13,15 +13,53 @@ import (
 	"slices"
 
 	"github.com/zauberhaus/config/pkg/index"
+	"github.com/zauberhaus/lookup"
+	"github.com/zauberhaus/lookup/pkg/values"
 )
 
-// ErrReadonly is the error of a change to a field with the tag
-// readonly:"true".
-var ErrReadonly = errors.New("read-only")
+// ErrReadonlyField is returned for a change to a field tagged readonly:"true".
+var ErrReadonlyField = errors.New("read-only field")
 
-// checkReadonly fails if a value of a read-only field of t in before, the
-// values of the config before a change, has a different value in after. A
-// value that is gone, such as one of a removed map entry, or new is accepted.
+// setChecked sets the value at key in cfg like lookup.Set, but fails with
+// ErrReadonlyField, changing nothing, if that changes a readonly:"true" field.
+func (s *configStorage[P, T]) setChecked(key string, val any) error {
+	t := reflect.TypeFor[T]()
+	if !index.HasReadonly(t) {
+		_, err := lookup.Set(s.cfg, key, val)
+		return err
+	}
+
+	if index.IsReadonly(t, key) {
+		return fmt.Errorf("%s is %w", key, ErrReadonlyField)
+	}
+
+	before, err := values.Marshal(s.cfg)
+	if err != nil {
+		return err
+	}
+
+	// changed on a copy, so the config is kept if it fails
+	c := deepCopy(reflect.ValueOf(s.cfg)).Interface().(P)
+	if _, err := lookup.Set(c, key, val); err != nil {
+		return err
+	}
+
+	after, err := values.Marshal(c)
+	if err != nil {
+		return err
+	}
+
+	if err := checkReadonly(t, before, after); err != nil {
+		return err
+	}
+
+	*s.cfg = *c
+
+	return nil
+}
+
+// checkReadonly fails if a read-only field of t has a different value in
+// after than in before. Added or removed values are accepted.
 func checkReadonly(t reflect.Type, before, after map[string]any) error {
 	for _, k := range slices.Sorted(maps.Keys(before)) {
 		if !index.IsReadonly(t, k) {
@@ -29,15 +67,15 @@ func checkReadonly(t reflect.Type, before, after map[string]any) error {
 		}
 
 		if v, ok := after[k]; ok && !reflect.DeepEqual(v, before[k]) {
-			return fmt.Errorf("%s is %w", k, ErrReadonly)
+			return fmt.Errorf("%s is %w", k, ErrReadonlyField)
 		}
 	}
 
 	return nil
 }
 
-// deepCopy is a copy of v that shares no pointers, slices or maps with it.
-// Unexported fields are copied as they are.
+// deepCopy returns a copy of v that shares no pointers, slices or maps.
+// Unexported fields are copied shallowly.
 func deepCopy(v reflect.Value) reflect.Value {
 	switch v.Kind() {
 	case reflect.Pointer:

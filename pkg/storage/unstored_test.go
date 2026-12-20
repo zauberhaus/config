@@ -47,13 +47,13 @@ func TestFileStorage_Unstored(t *testing.T) {
 	}{
 		"config.yaml": {
 			in:  "base: b\nhidden: file\nhost: h\nsecret: file\nsinks:\n  - type: a\n    token: file\nmembers:\n  m1:\n    type: c\n    token: file\n",
-			out: "base: b\nhost: h\nsinks:\n  - type: a\nmembers:\n  m1:\n    type: c\nbig: 9007199254740993\nratio: 0.5\nnote: <a> & \"b\"\nnothing: null\n",
+			out: "base: b\nhidden: file\nhost: h\nsecret: file\nsinks:\n  - type: a\n    token: file\nmembers:\n  m1:\n    type: c\n    token: file\nbig: 9007199254740993\nratio: 0.5\nnote: <a> & \"b\"\n",
 		},
 		"config.json": {
 			in: `{"base": "b", "hidden": "file", "host": "h", "secret": "file", "sinks": [{"type": "a", "token": "file"}], "members": {"m1": {"type": "c", "token": "file"}}}`,
-			out: "{\n  \"base\": \"b\",\n  \"host\": \"h\",\n  \"sinks\": [\n    {\n      \"type\": \"a\"\n    }\n  ],\n" +
-				"  \"members\": {\n    \"m1\": {\n      \"type\": \"c\"\n    }\n  },\n" +
-				"  \"big\": 9007199254740993,\n  \"ratio\": 0.5,\n  \"note\": \"\\u003ca\\u003e \\u0026 \\\"b\\\"\",\n  \"nothing\": null\n}\n",
+			out: "{\n  \"base\": \"b\",\n  \"hidden\": \"file\",\n  \"host\": \"h\",\n  \"secret\": \"file\",\n  \"sinks\": [\n    {\n      \"type\": \"a\",\n      \"token\": \"file\"\n    }\n  ],\n" +
+				"  \"members\": {\n    \"m1\": {\n      \"type\": \"c\",\n      \"token\": \"file\"\n    }\n  },\n" +
+				"  \"big\": 9007199254740993,\n  \"ratio\": 0.5,\n  \"note\": \"\\u003ca\\u003e \\u0026 \\\"b\\\"\"\n}\n",
 		},
 	}
 
@@ -72,23 +72,22 @@ func TestFileStorage_Unstored(t *testing.T) {
 			assert.Equal(t, []unstoredSink{{Type: "a"}}, cfg.Sinks)
 			assert.Equal(t, &unstoredSink{Type: "c"}, cfg.Members["m1"])
 
-			// not saved to the file
-			require.NoError(t, s.Set(ctx, "secret", "changed"))
-			require.NoError(t, s.Set(ctx, "unstoredbase.hidden", "changed"))
-			require.NoError(t, s.Set(ctx, "sinks[0].token", "changed"))
-			require.NoError(t, s.Set(ctx, "members[m1].token", "changed"))
+			// can't be written to the file
+			for _, key := range []string{"secret", "unstoredbase.hidden", "sinks[0].token", "members[m1].token"} {
+				require.ErrorIs(t, s.Set(ctx, key, "changed"), storage.ErrUnstored, key)
+			}
+
+			require.ErrorIs(t, s.Set(ctx, "sinks", []unstoredSink{{Type: "a", Token: "x"}}), storage.ErrUnstored)
+
+			// the rest of the file stays, its unstored keys too
 			require.NoError(t, s.Set(ctx, "big", int64(9007199254740993)))
 			require.NoError(t, s.Set(ctx, "ratio", 0.5))
 			require.NoError(t, s.Set(ctx, "note", `<a> & "b"`))
-			require.NoError(t, s.Save(ctx))
 
 			data, err := os.ReadFile(path)
 			require.NoError(t, err)
 			assert.Equal(t, tt.out, string(data))
 
-			// kept in memory until Load
-			assert.Equal(t, "changed", s.Config().Secret)
-			require.NoError(t, s.Load(ctx))
 			assert.Equal(t, "s0", s.Config().Secret)
 			assert.Equal(t, int64(9007199254740993), s.Config().Big)
 		})
@@ -148,18 +147,16 @@ func TestFileStorage_UnstoredFlag(t *testing.T) {
 	s, err := storage.NewFileStorage[*unstoredConfig](ctx, config.WithFile(path), config.WithFlags(fl))
 	require.NoError(t, err)
 
-	// set by the flag, but not written to the file
+	// set by the flag, not written to the file
 	assert.Equal(t, "flag", s.Config().Secret)
-
-	require.NoError(t, s.Save(ctx))
+	require.ErrorIs(t, s.Set(ctx, "secret", "x"), storage.ErrUnstored)
+	require.NoError(t, s.Set(ctx, "host", "h2"))
 
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	assert.NotContains(t, string(data), "secret")
-	assert.Contains(t, string(data), "host: h\n")
+	assert.Equal(t, "host: h2\nsecret: file\n", string(data))
 
-	// the flag sets it again on Load
-	require.NoError(t, s.Load(ctx))
+	// the flag sets it again
 	assert.Equal(t, "flag", s.Config().Secret)
 }
 
@@ -185,7 +182,6 @@ type jsonConfig struct {
 	Plain   string `storage:"-"`
 	Keep    string
 	Level   level `json:"level"`
-	private string
 }
 
 func TestFileStorage_UnstoredJSON(t *testing.T) {
@@ -202,15 +198,15 @@ func TestFileStorage_UnstoredJSON(t *testing.T) {
 	assert.Equal(t, "k", cfg.Keep)
 	assert.Equal(t, "info", cfg.Level.Name)
 
-	cfg.Hidden, cfg.Plain, cfg.Level.Debug, cfg.private = "x", "x", true, "x"
-
-	require.NoError(t, s.Save(ctx))
+	require.ErrorIs(t, s.Set(ctx, "jsonbase.hidden", "x"), storage.ErrUnstored)
+	require.ErrorIs(t, s.Set(ctx, "plain", "x"), storage.ErrUnstored)
+	require.NoError(t, s.Set(ctx, "host", "h2"))
+	require.NoError(t, s.Set(ctx, "level", "debug"))
 
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"base": "b", "host": "h", "Keep": "k", "level": "info"}`, string(data))
-	assert.Equal(t, "{\n  \"base\": \"b\",\n  \"host\": \"h\",\n  \"Keep\": \"k\",\n  \"level\": \"info\"\n}\n", string(data),
-		"embedded fields first, in field order")
+	assert.Equal(t, "{\n  \"base\": \"b\",\n  \"hidden\": \"file\",\n  \"host\": \"h2\",\n  \"Plain\": \"file\",\n  \"Keep\": \"k\",\n  \"level\": \"debug\"\n}\n", string(data))
+	assert.Equal(t, "debug", s.Config().Level.Name)
 }
 
 func TestFileStorage_ConfigFlag(t *testing.T) {
@@ -234,17 +230,14 @@ func TestFileStorage_ConfigFlag(t *testing.T) {
 	s, err := storage.NewFileStorage[*flagConfig](ctx, config.WithName("app"), config.WithFlags(fl))
 	require.NoError(t, err)
 
-	fst, ok := s.(*storage.FileStorage[*flagConfig, flagConfig])
-	require.True(t, ok)
-	assert.Equal(t, path, fst.Path())
+	assert.Equal(t, path, s.Path())
 	assert.Equal(t, "flag", s.Config().Host)
 
 	require.NoError(t, s.Set(ctx, "host", "saved"))
-	require.NoError(t, s.Save(ctx))
 
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	assert.Equal(t, "host: saved\n", string(data), "saved to the --config file")
+	assert.Equal(t, "host: saved\n", string(data), "written to the --config file")
 }
 
 func TestConfigStorage_ReadOnly(t *testing.T) {

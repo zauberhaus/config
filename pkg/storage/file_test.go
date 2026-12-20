@@ -52,10 +52,7 @@ func TestNewFileStorage(t *testing.T) {
 
 			s, err := storage.NewFileStorage[*fileConfig](t.Context(), config.WithFile(path))
 			require.NoError(t, err)
-
-			if fs, ok := s.(*storage.FileStorage[*fileConfig, fileConfig]); ok {
-				assert.Equal(t, path, fs.Path())
-			}
+			assert.Equal(t, path, s.Path())
 
 			all, err := s.All(ctx)
 			require.NoError(t, err)
@@ -85,107 +82,66 @@ func TestNewFileStorage_Extension(t *testing.T) {
 		config.WithExtension(".conf", types.YAML),
 	)
 	require.NoError(t, err)
+	assert.Equal(t, path, s.Path())
 
-	if fs, ok := s.(*storage.FileStorage[*fileConfig, fileConfig]); ok {
-		assert.Equal(t, path, fs.Path())
-	}
-
-	// saved as YAML
-	require.NoError(t, s.Set(context.Background(), "port", 1))
-	require.NoError(t, s.Save(t.Context()))
+	// written as YAML
+	require.NoError(t, s.Set(t.Context(), "port", 1))
 
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	assert.Equal(t, "host: h\nport: 1\n", string(data))
+	assert.Equal(t, "{\"host\": \"h\", port: 1}\n", string(data))
 }
 
+// Set and Delete write the file at once; a new storage has what they wrote.
 func TestFileStorage_SetDelete(t *testing.T) {
 	ctx := t.Context()
 
-	file := write(t, "config.yaml", files["config.yaml"])
+	tests := map[string]string{
+		"config.yaml": "host: db.example.com\ntags: [a, b, c]\nlabels:\n  env: prod\nsecret: s\nport: 9000\n",
+		"config.json": "{\n  \"host\": \"db.example.com\",\n  \"tags\": [\n    \"a\",\n    \"b\",\n    \"c\"\n  ],\n  \"labels\": {\n    \"env\": \"prod\"\n  },\n  \"secret\": \"s\",\n  \"port\": 9000\n}\n",
+	}
 
-	s, err := storage.NewFileStorage[*fileConfig](t.Context(), config.WithFile(file))
-	require.NoError(t, err)
-
-	require.NoError(t, s.Set(ctx, "port", "9000"))
-	require.NoError(t, s.Set(ctx, "tags[2]", "c"))
-	require.NoError(t, s.Set(ctx, "labels[env]", "prod"))
-	require.NoError(t, s.Delete(ctx, "labels[team]"))
-	require.NoError(t, s.Delete(ctx, "host"))
-
-	all, err := s.All(ctx)
-	require.NoError(t, err)
-
-	assert.Equal(t, map[string]any{
-		"host":        "",
-		"port":        9000,
-		"tags[0]":     "a",
-		"tags[1]":     "b",
-		"tags[2]":     "c",
-		"labels[env]": "prod",
-	}, all)
-}
-
-func TestFileStorage_SaveLoad(t *testing.T) {
-	ctx := context.Background()
-
-	for name, data := range files {
+	for name, expected := range tests {
 		t.Run(name, func(t *testing.T) {
-			path := write(t, name, data)
-			s, err := storage.NewFileStorage[*fileConfig](t.Context(), config.WithFile(path))
+			path := write(t, name, files[name])
+
+			s, err := storage.NewFileStorage[*fileConfig](ctx, config.WithFile(path))
 			require.NoError(t, err)
 
-			require.NoError(t, s.Set(ctx, "port", 9000))
+			require.NoError(t, s.Set(ctx, "port", "9000"))
+			require.NoError(t, s.Set(ctx, "tags[2]", "c"))
 			require.NoError(t, s.Set(ctx, "labels[env]", "prod"))
-			require.NoError(t, s.Save(t.Context()))
+			require.NoError(t, s.Delete(ctx, "labels[team]"))
 
-			// unsaved changes are dropped by Load
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, expected, string(data))
+
+			// deleted from the file: the default again
 			require.NoError(t, s.Set(ctx, "host", "other"))
-			require.NoError(t, s.Load(t.Context()))
+			require.NoError(t, s.Delete(ctx, "host"))
 
-			s2, err := storage.NewFileStorage[*fileConfig](t.Context(), config.WithFile(path))
+			s2, err := storage.NewFileStorage[*fileConfig](ctx, config.WithFile(path))
 			require.NoError(t, err)
 
-			for _, st := range []storage.ConfigStorage[*fileConfig, fileConfig]{s, s2} {
+			for _, st := range []storage.FileStorage[*fileConfig, fileConfig]{s, s2} {
 				all, err := st.All(ctx)
 				require.NoError(t, err)
 
 				assert.Equal(t, map[string]any{
-					"host":         "db.example.com",
-					"port":         9000,
-					"tags[0]":      "a",
-					"tags[1]":      "b",
-					"labels[env]":  "prod",
-					"labels[team]": "core",
+					"host":        "localhost",
+					"port":        9000,
+					"tags[0]":     "a",
+					"tags[1]":     "b",
+					"tags[2]":     "c",
+					"labels[env]": "prod",
 				}, all)
 			}
 		})
 	}
 }
 
-func TestFileStorage_SaveFormat(t *testing.T) {
-	tests := map[string]string{
-		"config.yaml": "host: h\nport: 1\ntags:\n  - a\n",
-		"config.json": "{\n  \"host\": \"h\",\n  \"port\": 1,\n  \"tags\": [\n    \"a\"\n  ]\n}\n",
-	}
-
-	for name, expected := range tests {
-		t.Run(name, func(t *testing.T) {
-			path := write(t, name, expected)
-			s, err := storage.NewFileStorage[*fileConfig](t.Context(), config.WithFile(path))
-			require.NoError(t, err)
-
-			require.NoError(t, os.WriteFile(path, nil, 0o600))
-			require.NoError(t, s.Save(t.Context()))
-
-			data, err := os.ReadFile(path)
-			require.NoError(t, err)
-			assert.Equal(t, expected, string(data))
-		})
-	}
-}
-
-func TestFileStorage_SaveKeepsMode(t *testing.T) {
+func TestFileStorage_KeepsMode(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no unix file modes")
 	}
@@ -195,24 +151,11 @@ func TestFileStorage_SaveKeepsMode(t *testing.T) {
 
 	s, err := storage.NewFileStorage[*fileConfig](t.Context(), config.WithFile(path))
 	require.NoError(t, err)
-	require.NoError(t, s.Save(t.Context()))
+	require.NoError(t, s.Set(t.Context(), "port", 1))
 
 	fi, err := os.Stat(path)
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o640), fi.Mode().Perm())
-}
-
-func TestFileStorage_SaveError(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Getuid() == 0 {
-		t.Skip("needs unix permissions without root")
-	}
-
-	path := write(t, "config.yaml", "host: h\n")
-	s, err := storage.NewFileStorage[*fileConfig](t.Context(), config.WithFile(path))
-	require.NoError(t, err)
-
-	require.NoError(t, os.Chmod(path, 0o400))
-	require.Error(t, s.Save(t.Context()))
 }
 
 func TestNewFileStorage_Errors(t *testing.T) {
@@ -235,8 +178,8 @@ func TestNewFileStorage_Errors(t *testing.T) {
 	require.Error(t, err)
 }
 
-// Without a config file, the storage has the defaults and Save creates the
-// first default file.
+// Without a config file, the storage has the defaults and the first Set
+// creates the first default file.
 func TestFileStorage_DefaultFile(t *testing.T) {
 	tests := map[string]struct {
 		options  []config.Option
@@ -245,12 +188,12 @@ func TestFileStorage_DefaultFile(t *testing.T) {
 	}{
 		"json": {
 			file:     "app.json",
-			expected: "{\n  \"host\": \"localhost\",\n  \"port\": 9000\n}\n",
+			expected: "{\n  \"port\": 9000,\n  \"host\": \"h\"\n}\n",
 		},
 		"extension": {
 			options:  []config.Option{config.WithExtension(".yml", types.YAML)},
 			file:     "app.yml",
-			expected: "host: localhost\nport: 9000\n",
+			expected: "port: 9000\nhost: h\n",
 		},
 	}
 
@@ -268,23 +211,16 @@ func TestFileStorage_DefaultFile(t *testing.T) {
 
 			s, err := storage.NewFileStorage[*fileConfig](ctx, options...)
 			require.NoError(t, err)
-
-			fs := s.(*storage.FileStorage[*fileConfig, fileConfig])
-			assert.Empty(t, fs.Path())
+			assert.Empty(t, s.Path())
 
 			all, err := s.All(ctx)
 			require.NoError(t, err)
 			assert.Equal(t, map[string]any{"host": "localhost", "port": 8080}, all)
 
 			require.NoError(t, s.Set(ctx, "port", 9000))
-			require.NoError(t, s.Save(ctx))
 
 			path := filepath.Join(dir, tt.file)
-			assert.Equal(t, path, fs.Path())
-
-			data, err := os.ReadFile(path)
-			require.NoError(t, err)
-			assert.Equal(t, tt.expected, string(data))
+			assert.Equal(t, path, s.Path())
 
 			if runtime.GOOS != "windows" {
 				fi, err := os.Stat(path)
@@ -292,9 +228,12 @@ func TestFileStorage_DefaultFile(t *testing.T) {
 				assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
 			}
 
-			// saved again to the same file, found by a new storage
+			// written again to the same file, found by a new storage
 			require.NoError(t, s.Set(ctx, "host", "h"))
-			require.NoError(t, s.Save(ctx))
+
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			assert.Equal(t, tt.expected, string(data))
 
 			s2, err := storage.NewFileStorage[*fileConfig](ctx, options...)
 			require.NoError(t, err)
@@ -311,26 +250,28 @@ func TestFileStorage_DefaultFileErrors(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", filepath.Join(dir, "home")) // doesn't exist
 
-	// a file created since Load isn't overwritten
+	// a file created since Load is edited, not overwritten
 	s, err := storage.NewFileStorage[*fileConfig](ctx, config.WithPaths(dir), config.WithName("app"))
 	require.NoError(t, err)
 
 	path := filepath.Join(dir, "app.json")
 	require.NoError(t, os.WriteFile(path, []byte(`{"host": "other"}`), 0o600))
-	require.ErrorIs(t, s.Save(ctx), os.ErrExist)
+	require.NoError(t, s.Set(ctx, "port", 1))
 
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"host": "other"}`, string(data))
+	assert.JSONEq(t, `{"host": "other", "port": 1}`, string(data))
+	assert.Equal(t, "other", s.Config().Host)
 
 	// no search directory exists: read-only
 	s, err = storage.NewFileStorage[*fileConfig](ctx, config.WithPaths(filepath.Join(dir, "missing")), config.WithName("app"))
 	require.NoError(t, err)
-	assert.True(t, s.(*storage.FileStorage[*fileConfig, fileConfig]).ReadOnly())
+	assert.True(t, s.ReadOnly())
 
-	err = s.Save(ctx)
+	err = s.Set(ctx, "port", 1)
 	require.ErrorIs(t, err, storage.ErrReadOnly)
 	require.ErrorContains(t, err, "no directory to create the config file app.json in")
+	assert.Equal(t, 8080, s.Config().Port)
 }
 
 // Without a file, the default file has to be creatable.
@@ -348,17 +289,17 @@ func TestFileStorage_DefaultFileReadOnly(t *testing.T) {
 
 	s, err := storage.NewFileStorage[*fileConfig](ctx, config.WithPaths(dir), config.WithName("app"))
 	require.NoError(t, err)
-	assert.True(t, s.(*storage.FileStorage[*fileConfig, fileConfig]).ReadOnly())
+	assert.True(t, s.ReadOnly())
 
-	err = s.Save(ctx)
+	err = s.Set(ctx, "port", 1)
 	require.ErrorIs(t, err, storage.ErrReadOnly)
 	require.ErrorContains(t, err, "can't create "+filepath.Join(dir, "app.json"))
 
 	// checked again by Load
 	require.NoError(t, os.Chmod(dir, 0o700))
 	require.NoError(t, s.Load(ctx))
-	assert.False(t, s.(*storage.FileStorage[*fileConfig, fileConfig]).ReadOnly())
-	require.NoError(t, s.Save(ctx))
+	assert.False(t, s.ReadOnly())
+	require.NoError(t, s.Set(ctx, "port", 1))
 }
 
 func TestFileStorage_Errors(t *testing.T) {
@@ -383,6 +324,16 @@ func TestFileStorage_Errors(t *testing.T) {
 	require.Error(t, err)
 	require.Error(t, s.Set(ctx, "missing", 1))
 	require.Error(t, s.Set(ctx, "port", "x"))
+
+	// nothing was written
+	data, err := os.ReadFile(file)
+	require.NoError(t, err)
+	assert.Equal(t, "{}", string(data))
+
+	// a file that doesn't load any more
+	require.NoError(t, os.WriteFile(file, []byte("{"), 0o600))
+	require.Error(t, s.Load(ctx))
+	require.Error(t, s.Set(ctx, "port", 1))
 }
 
 func TestFileStorage_ReadOnly(t *testing.T) {
@@ -396,13 +347,13 @@ func TestFileStorage_ReadOnly(t *testing.T) {
 
 	s, err := storage.NewFileStorage[*fileConfig](ctx, config.WithFile(path))
 	require.NoError(t, err)
+	assert.True(t, s.ReadOnly())
 
-	fs := s.(*storage.FileStorage[*fileConfig, fileConfig])
-	assert.True(t, fs.ReadOnly())
-
-	// changes in memory still work, Save doesn't
-	require.NoError(t, s.Set(ctx, "port", 9000))
-	require.ErrorIs(t, s.Save(ctx), storage.ErrReadOnly)
+	err = s.Set(ctx, "port", 9000)
+	require.ErrorIs(t, err, storage.ErrReadOnly)
+	require.ErrorContains(t, err, path)
+	require.ErrorIs(t, s.Delete(ctx, "host"), storage.ErrReadOnly)
+	assert.Equal(t, 8080, s.Config().Port)
 
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
@@ -411,8 +362,9 @@ func TestFileStorage_ReadOnly(t *testing.T) {
 	// checked again by Load
 	require.NoError(t, os.Chmod(path, 0o600))
 	require.NoError(t, s.Load(ctx))
-	assert.False(t, fs.ReadOnly())
-	require.NoError(t, s.Save(ctx))
+	assert.False(t, s.ReadOnly())
+	require.NoError(t, s.Set(ctx, "port", 9000))
+	assert.Equal(t, 9000, s.Config().Port)
 }
 
 func TestFileStorage_NotReadOnly(t *testing.T) {
@@ -420,14 +372,14 @@ func TestFileStorage_NotReadOnly(t *testing.T) {
 
 	s, err := storage.NewFileStorage[*fileConfig](t.Context(), config.WithFile(path))
 	require.NoError(t, err)
-	assert.False(t, s.(*storage.FileStorage[*fileConfig, fileConfig]).ReadOnly())
+	assert.False(t, s.ReadOnly())
 
 	// no file yet: the check leaves no file behind
 	t.Setenv("HOME", t.TempDir())
 	dir := t.TempDir()
 	s, err = storage.NewFileStorage[*fileConfig](t.Context(), config.WithPaths(dir), config.WithName("app"))
 	require.NoError(t, err)
-	assert.False(t, s.(*storage.FileStorage[*fileConfig, fileConfig]).ReadOnly())
+	assert.False(t, s.ReadOnly())
 
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)

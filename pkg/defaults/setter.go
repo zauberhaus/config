@@ -20,13 +20,20 @@ type Setter func(p any) error
 
 // Set applies the default tags of val, a pointer to a struct, then setter if
 // it isn't nil.
-func Set(val any, setter Setter) error {
+func Set(val any, setter ...Setter) error {
 	if err := defaults.Set(val); err != nil {
 		return err
 	}
 
-	if setter != nil {
-		return setter(val)
+	for _, s := range setter {
+		if s == nil {
+			continue
+		}
+
+		err := s(val)
+		if err != nil {
+			return err
+		}
 	}
 
 	return nil
