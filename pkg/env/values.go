@@ -46,7 +46,7 @@ func Values[T any](value T, options ...Option) ([]EnvVar, error) {
 	var keys []string
 
 	for k, it := range o.Index {
-		if settable(it.Type) && !inText(o.Index, k) {
+		if !it.NoEnv && settable(it.Type) && !inText(o.Index, k) {
 			keys = append(keys, k)
 		}
 	}

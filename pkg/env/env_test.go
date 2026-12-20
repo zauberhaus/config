@@ -366,19 +366,17 @@ func TestSetEnv_NonStruct(t *testing.T) {
 }
 
 func TestEnv_IndexError(t *testing.T) {
-	type item struct {
-		Name string
-	}
-
+	// a flag of two fields: no index
 	type badConfig struct {
-		Items []item `env:"-"`
+		A string `flag:"x"`
+		B string `flag:"x"`
 	}
 
 	t.Run("List", func(t *testing.T) {
 		m, err := env.List(&badConfig{})
 		assert.Nil(t, m)
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "can't skip slice, array or map")
+		assert.Contains(t, err.Error(), "is used by")
 	})
 
 	t.Run("Set", func(t *testing.T) {
@@ -387,7 +385,7 @@ func TestEnv_IndexError(t *testing.T) {
 		got, err := env.Set(cfg, env.WithName("bad"))
 		assert.Nil(t, got)
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "can't skip slice, array or map")
+		assert.Contains(t, err.Error(), "is used by")
 	})
 }
 

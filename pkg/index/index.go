@@ -36,7 +36,16 @@ type Item struct {
 	// Readonly is true if the field, or one it is below, has the tag
 	// readonly:"true".
 	Readonly bool
+	// NoEnv is true for a list or map with the tag env:"-", and the items
+	// below it: no environment variable sets them, while flags and files
+	// do. Their keys in the index start with NoEnvKey, which no variable
+	// name has.
+	NoEnv bool
 }
+
+// NoEnvKey starts the keys of the items no environment variable sets
+// (Item.NoEnv).
+const NoEnvKey = "-"
 
 type Index map[string]Item
 
@@ -109,7 +118,7 @@ func Split(name string) (string, []string) {
 func (v Index) Find(name string) (string, bool) {
 	name, params := Split(name)
 
-	if r, ok := v[name]; ok {
+	if r, ok := v[name]; ok && !r.NoEnv {
 		for _, p := range params {
 			r.Path = strings.Replace(r.Path, "[]", "["+strings.ToLower(p)+"]", 1)
 		}
@@ -301,6 +310,33 @@ func collect(v reflect.Type, tag []string, path []string, setting []string, skip
 
 				if env == "--" {
 					continue
+				} else if env == "-" && isContainer(field.Type) {
+					// a list or map can't give its items to its parent, as
+					// a struct does: no variable sets them
+					tag := append(tag, SnakeCase(field.Name))
+					path := append(path, strings.ToLower(field.Name))
+					setting := append(setting, key)
+					fieldPath := strings.Join(path, ".")
+
+					tmp, err := collect(field.Type, tag, path, setting, false, d)
+					if err != nil {
+						return tmp, err
+					}
+
+					markReadonly(tmp, field)
+
+					noEnv := make(map[string]Item, len(tmp))
+					for k, item := range tmp {
+						item.NoEnv = true
+						if flag := field.Tag.Get("flag"); flag != "" && item.Path == fieldPath {
+							item.Flag = flag
+						}
+						noEnv[NoEnvKey+k] = item
+					}
+
+					if err := insert(m, noEnv); err != nil {
+						return nil, err
+					}
 				} else if env == "-" {
 
 					path := append(path, strings.ToLower(field.Name))
@@ -364,6 +400,21 @@ func collect(v reflect.Type, tag []string, path []string, setting []string, skip
 	}
 
 	return m, nil
+}
+
+// isContainer says whether t is a list, an array or a map, through
+// pointers.
+func isContainer(t reflect.Type) bool {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+
+	switch t.Kind() {
+	case reflect.Array, reflect.Slice, reflect.Map:
+		return true
+	default:
+		return false
+	}
 }
 
 // markReadonly marks the items of field, and those below it, as read-only if
