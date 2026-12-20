@@ -1012,7 +1012,7 @@ func TestSetFlags_WithCallback(t *testing.T) {
 
 	var reported [][2]string
 	var cfg Config
-	err := flags.SetFlags(&cfg, fl, flags.WithCallback(func(path, flag string) {
+	err := flags.SetFlags(&cfg, fl, flags.WithCallback(func(path string, flag string) {
 		reported = append(reported, [2]string{path, flag})
 	}))
 	require.NoError(t, err)

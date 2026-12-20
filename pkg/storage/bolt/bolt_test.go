@@ -194,7 +194,7 @@ func TestStorage_Buckets(t *testing.T) {
 				b = b.Bucket([]byte(p))
 			}
 
-			return b.ForEach(func(k, _ []byte) error {
+			return b.ForEach(func(k []byte, _ []byte) error {
 				keys = append(keys, string(k))
 				return nil
 			})

@@ -193,11 +193,13 @@ func TestSetEnv_SliceOfStructs(t *testing.T) {
 	require.Len(t, updated.Server.Settings, 2)
 
 	// Sort to have a predictable order for assertion
-	slices.SortFunc(updated.Server.Settings, func(a, b struct {
+	type setting = struct {
 		Name  string
 		Value int
 		Tags  map[string]string
-	}) int {
+	}
+
+	slices.SortFunc(updated.Server.Settings, func(a setting, b setting) int {
 		return strings.Compare(a.Name, b.Name)
 	})
 
@@ -540,7 +542,7 @@ func TestSetEnv_WithCallback(t *testing.T) {
 	t.Setenv("OTHER_HOST", "x")
 
 	var reported [][2]string
-	_, err := env.Set(&Config{}, env.WithName("app"), env.WithCallback(func(path, name string) {
+	_, err := env.Set(&Config{}, env.WithName("app"), env.WithCallback(func(path string, name string) {
 		reported = append(reported, [2]string{path, name})
 	}))
 	require.NoError(t, err)

@@ -246,7 +246,7 @@ func TestLoad_FileChecks(t *testing.T) {
 
 	chdir(t, t.TempDir())
 
-	writeFile := func(t *testing.T, dir, name string, mode os.FileMode) string {
+	writeFile := func(t *testing.T, dir string, name string, mode os.FileMode) string {
 		t.Helper()
 
 		file := filepath.Join(dir, name)

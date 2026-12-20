@@ -32,7 +32,7 @@ func main() {
 		configFile = *cfgFile
 	}
 
-	if len(configFile) > 0 {
+	if configFile != "" {
 		o = append(o, config.WithFile(configFile))
 	}
 

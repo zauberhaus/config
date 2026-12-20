@@ -102,7 +102,7 @@ func fieldsOf(t reflect.Type, ft types.FileType) map[string]reflect.Type {
 
 // keyOf returns the key of f for file type ft, whether it is inlined, and
 // false if f isn't written to the file.
-func keyOf(f reflect.StructField, ft types.FileType) (key string, inline, ok bool) {
+func keyOf(f reflect.StructField, ft types.FileType) (key string, inline bool, ok bool) {
 	et := f.Type
 	for et.Kind() == reflect.Pointer {
 		et = et.Elem()

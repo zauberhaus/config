@@ -78,8 +78,9 @@ func WithParserHooks(hooks ...lookup.ParserHook) Option {
 }
 
 // WithFile sets the config file to load and disables the search for one,
-// including the --config flag and the <NAME>_CONFIG variable. The type is taken from the extension (.json, .yaml or
-// .yml) and a path with a ".." element is rejected.
+// including the --config flag and the <NAME>_CONFIG variable. The type is
+// taken from the extension (.json, .yaml or .yml) and a path with a ".."
+// element is rejected.
 func WithFile(val string) Option {
 	return optionFunc(func(o *ConfigOptions) {
 		o.File = val
@@ -96,8 +97,9 @@ func WithStorage(val types.Storage) Option {
 }
 
 // WithPaths sets the directories searched for a config file before the app
-// folder in the user config directory, the working directory (see WithWorkingDir) and the home
-// directory. It replaces the paths of an earlier WithPaths.
+// folder in the user config directory, the working directory (see
+// WithWorkingDir) and the home directory. It replaces the paths of an earlier
+// WithPaths.
 func WithPaths(val ...string) Option {
 	return optionFunc(func(o *ConfigOptions) {
 		o.Paths = val
@@ -139,9 +141,10 @@ func WithFlags(val *flags.Flags) Option {
 	})
 }
 
-// WithExtension restricts the config file search, including the --config
-// flag and the <NAME>_CONFIG variable, to a single extension and file type. It replaces any earlier extension options
-// but doesn't affect a file given with WithFile.
+// WithExtension restricts the config file search, including the --config flag
+// and the <NAME>_CONFIG variable, to a single extension and file type. It
+// replaces any earlier extension options but doesn't affect a file given with
+// WithFile.
 func WithExtension(ext string, fileType types.FileType) Option {
 	return optionFunc(func(o *ConfigOptions) {
 		o.Extensions = []types.Extension{
@@ -155,8 +158,8 @@ func WithExtension(ext string, fileType types.FileType) Option {
 
 // WithExtensions sets the extensions and file types accepted by the config
 // file search, including the --config flag and the <NAME>_CONFIG variable. It
-// replaces any earlier extension options
-// but doesn't affect a file given with WithFile.
+// replaces any earlier extension options but doesn't affect a file given with
+// WithFile.
 func WithExtensions(val []types.Extension) Option {
 	return optionFunc(func(o *ConfigOptions) {
 		o.Extensions = val
@@ -198,10 +201,10 @@ var Strict Option = optionFunc(func(o *ConfigOptions) {
 
 // StrictFile makes Load fail on keys in the config file that don't match a
 // field, instead of ignoring them. It also fails on YAML files with more than
-// one document, of which only the first is read. JSON files are matched by the json tags and
-// YAML files by the yaml tags. Types with their own UnmarshalJSON or
-// UnmarshalYAML method have to check their keys themselves. It doesn't affect
-// environment variables (see Strict).
+// one document, of which only the first is read. JSON files are matched by the
+// json tags and YAML files by the yaml tags. Types with their own
+// UnmarshalJSON or UnmarshalYAML method have to check their keys themselves.
+// It doesn't affect environment variables (see Strict).
 var StrictFile Option = optionFunc(func(o *ConfigOptions) {
 	o.StrictFile = true
 })

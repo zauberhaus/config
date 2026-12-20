@@ -18,8 +18,8 @@ type EnvOptions struct {
 	Index    index.Index
 	Replacer map[string]string
 	Hooks    []lookup.ParserHook
-	Mask     func(setting, value string) string
-	Callback func(path, name string)
+	Mask     func(setting string, value string) string
+	Callback func(path string, name string)
 	Ignore   []string
 }
 
@@ -48,17 +48,15 @@ func WithParserHooks(hooks ...lookup.ParserHook) Option {
 // the default, removes the prefix.
 func WithName(val string) Option {
 	return optionFunc(func(o *EnvOptions) {
-		if len(val) != 0 {
-			val = strings.ToUpper(val)
-			val = strings.ReplaceAll(val, ".", "_")
-			val = strings.ReplaceAll(val, "-", "_")
+		if val == "" {
+			o.Prefix = ""
+			return
 		}
 
-		if len(val) > 0 {
-			o.Prefix = val + "_"
-		} else {
-			o.Prefix = ""
-		}
+		val = strings.ToUpper(val)
+		val = strings.ReplaceAll(val, ".", "_")
+		val = strings.ReplaceAll(val, "-", "_")
+		o.Prefix = val + "_"
 	})
 }
 
@@ -97,7 +95,7 @@ func WithReplacer(val map[string]string) Option {
 // WithMask replaces the values Values returns, e.g. to hide secrets: f gets
 // the setting of the variable, as EnvVar.Setting gives it, and its value,
 // and returns the value to show. It has no effect on List and Set.
-func WithMask(f func(setting, value string) string) Option {
+func WithMask(f func(setting string, value string) string) Option {
 	return optionFunc(func(o *EnvOptions) {
 		o.Mask = f
 	})
@@ -116,7 +114,7 @@ func WithIgnore(names ...string) Option {
 // WithCallback calls f for each variable Set applies, with the field path it
 // sets and the variable's name, e.g. to record where the settings come from.
 // It has no effect on List and Values.
-func WithCallback(f func(path, name string)) Option {
+func WithCallback(f func(path string, name string)) Option {
 	return optionFunc(func(o *EnvOptions) {
 		o.Callback = f
 	})

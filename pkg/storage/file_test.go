@@ -34,7 +34,7 @@ var files = map[string]string{
 }
 
 // write writes a config file into a new directory.
-func write(t *testing.T, name, data string) string {
+func write(t *testing.T, name string, data string) string {
 	t.Helper()
 
 	path := filepath.Join(t.TempDir(), name)

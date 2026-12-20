@@ -93,7 +93,7 @@ func RootCmd() *cobra.Command {
 
 			configFile := os.Getenv("CONFIG_FILE")
 
-			if cmd.Flags().Changed("config") || len(configFile) == 0 {
+			if cmd.Flags().Changed("config") || configFile == "" {
 				cfgFile, err := cmd.Flags().GetString("config")
 				if err != nil {
 					return err
@@ -104,7 +104,7 @@ func RootCmd() *cobra.Command {
 				}
 			}
 
-			if len(configFile) > 0 {
+			if configFile != "" {
 				o = append(o, config.WithFile(configFile))
 			}
 

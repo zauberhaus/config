@@ -15,7 +15,7 @@ import (
 // their values in ref, a config with the values dst had before the config
 // file was read. Fields ref doesn't have, such as those of a list item the
 // file added, are set to their zero value.
-func resetUnstored(dst, ref reflect.Value) {
+func resetUnstored(dst reflect.Value, ref reflect.Value) {
 	if !index.HasUnstored(dst.Type()) {
 		return
 	}

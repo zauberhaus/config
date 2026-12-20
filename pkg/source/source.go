@@ -93,6 +93,6 @@ func (s *Sources) Keys() []string {
 }
 
 // below says whether the setting k is below the setting key.
-func below(k, key string) bool {
+func below(k string, key string) bool {
 	return len(k) > len(key) && strings.HasPrefix(k, key) && (k[len(key)] == '.' || k[len(key)] == '[')
 }

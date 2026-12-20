@@ -74,10 +74,8 @@ func Set[T any](value T, options ...Option) (T, error) {
 
 		_, err := lookup.Set(value, k, v, o.Hooks...)
 		if err != nil {
-			if _, ok := err.(*lookup.NotFoundError); ok {
-				if !o.Strict {
-					continue
-				}
+			if _, ok := err.(*lookup.NotFoundError); ok && !o.Strict {
+				continue
 			}
 
 			return *new(T), errors.Wrap("env", names[k], v, err)

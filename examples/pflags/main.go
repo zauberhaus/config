@@ -45,7 +45,7 @@ func main() {
 	configFile := os.Getenv("ADD_CONFIG")
 	p := pflag.Lookup("config")
 
-	if p.Changed || len(configFile) == 0 {
+	if p.Changed || configFile == "" {
 		cfgFile := p.Value.String()
 
 		if cfgFile != "" {
@@ -53,7 +53,7 @@ func main() {
 		}
 	}
 
-	if len(configFile) > 0 {
+	if configFile != "" {
 		o = append(o, config.WithFile(configFile))
 	}
 

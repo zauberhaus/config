@@ -152,7 +152,7 @@ func markComments(n *yaml.Node) (notes []string, restore func()) {
 	var undo []saved
 
 	set := func(n *yaml.Node, comment string) {
-		undo = append(undo, saved{n, n.LineComment})
+		undo = append(undo, saved{node: n, comment: n.LineComment})
 		n.LineComment = comment
 	}
 
@@ -223,8 +223,8 @@ func alignComments(data []byte, notes []string) []byte {
 func (v *View) Settings() []Setting {
 	var out []Setting
 
-	var walk func(n *yaml.Node, key, note string)
-	walk = func(n *yaml.Node, key, note string) {
+	var walk func(n *yaml.Node, key string, note string)
+	walk = func(n *yaml.Node, key string, note string) {
 		switch {
 		case n.Kind == yaml.MappingNode && len(n.Content) > 0:
 			for i := 0; i+1 < len(n.Content); i += 2 {
@@ -294,7 +294,7 @@ func (v *View) NotSet(paths ...string) {
 }
 
 // Note sets the comment of the settings at path.
-func (v *View) Note(path, note string) {
+func (v *View) Note(path string, note string) {
 	for _, r := range v.find(path) {
 		if r.node != nil {
 			r.note(note)
@@ -476,7 +476,7 @@ func defaultsOf(cfg any, setter defaults.Setter) (*yaml.Node, error) {
 
 // markDefaults marks the settings of the mapping n that have the value they
 // have in the mapping d, the defaults, unless that is empty.
-func markDefaults(n, d *yaml.Node) {
+func markDefaults(n *yaml.Node, d *yaml.Node) {
 	if n == nil || d == nil || n.Kind != yaml.MappingNode || d.Kind != yaml.MappingNode {
 		return
 	}
@@ -517,18 +517,23 @@ func noteSources(n *yaml.Node, key string, keyNode *yaml.Node, s *source.Sources
 			noteSources(item, fmt.Sprintf("%s[%d]", key, i), nil, s)
 		}
 	case key != "":
+		empty := n.Kind != yaml.ScalarNode || n.Tag == "!!null" || n.Value == ""
+
 		note := "default"
-		if src, ok := s.Get(key); ok {
-			note = src.String()
-		} else if n.Tag == "!!null" || (n.Kind == yaml.ScalarNode && n.Value == "") || n.Kind != yaml.ScalarNode {
+		if empty {
 			note = "not set"
 		}
 
-		if keyNode != nil {
-			keyNode.LineComment = note
-		} else {
-			n.LineComment = note
+		if src, ok := s.Get(key); ok {
+			note = src.String()
 		}
+
+		target := n
+		if keyNode != nil {
+			target = keyNode
+		}
+
+		target.LineComment = note
 	}
 }
 

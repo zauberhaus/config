@@ -98,7 +98,7 @@ func (s *Storage) All(ctx context.Context) (map[string]any, error) {
 // collect adds the entries of b and its nested buckets to all, with their
 // keys below prefix.
 func collect(b *bolt.Bucket, prefix string, all map[string]any) error {
-	return b.ForEach(func(k, v []byte) error {
+	return b.ForEach(func(k []byte, v []byte) error {
 		key := join(prefix, string(k))
 
 		if v == nil {
@@ -107,7 +107,7 @@ func collect(b *bolt.Bucket, prefix string, all map[string]any) error {
 
 		val, err := decode(v)
 		if err != nil {
-			return fmt.Errorf("bolt: %s: %w", key, err)
+			return fmt.Errorf("bolt: %q: %w", key, err)
 		}
 
 		all[key] = val
@@ -133,12 +133,12 @@ func (s *Storage) Get(ctx context.Context, key string) (any, error) {
 		}
 
 		if data == nil {
-			return fmt.Errorf("bolt: %s: %w", key, ErrNotFound)
+			return fmt.Errorf("bolt: %q: %w", key, ErrNotFound)
 		}
 
 		v, err := decode(data)
 		if err != nil {
-			return fmt.Errorf("bolt: %s: %w", key, err)
+			return fmt.Errorf("bolt: %q: %w", key, err)
 		}
 
 		val = v
@@ -165,7 +165,7 @@ func (s *Storage) Set(ctx context.Context, key string, val any) error {
 
 	data, err := encode(val)
 	if err != nil {
-		return fmt.Errorf("bolt: %s: %w", key, err)
+		return fmt.Errorf("bolt: %q: %w", key, err)
 	}
 
 	return s.db.Update(func(tx *bolt.Tx) error {
@@ -176,7 +176,7 @@ func (s *Storage) Set(ctx context.Context, key string, val any) error {
 
 		for _, seg := range segs[:len(segs)-1] {
 			if b, err = bucket(b, []byte(seg)); err != nil {
-				return fmt.Errorf("bolt: %s: %w", key, err)
+				return fmt.Errorf("bolt: %q: %w", key, err)
 			}
 		}
 
@@ -339,7 +339,7 @@ func segments(key string) []string {
 }
 
 // join appends the bucket or entry name to the key prefix.
-func join(prefix, name string) string {
+func join(prefix string, name string) string {
 	if prefix == "" || strings.HasPrefix(name, "[") {
 		return prefix + name
 	}

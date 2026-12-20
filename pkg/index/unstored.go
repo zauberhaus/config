@@ -84,8 +84,7 @@ func IsUnstoredSetting(t reflect.Type, key string) bool {
 // below walks the segments of path through t, finding the fields of a
 // struct with field, and is true if one of them, or a field on the way to
 // it, matches match.
-func below(t reflect.Type, path string, match func(reflect.StructField) bool,
-	field func(reflect.Type, string) ([]reflect.StructField, bool)) bool {
+func below(t reflect.Type, path string, match func(reflect.StructField) bool, field func(reflect.Type, string) ([]reflect.StructField, bool)) bool {
 	for _, seg := range segments(path) {
 		for t.Kind() == reflect.Pointer {
 			t = t.Elem()
