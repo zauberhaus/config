@@ -28,6 +28,9 @@ type Settings struct {
 	Users map[string]string `yaml:"users"`
 }
 
+// settingsStorage is the config storage of the settings.
+type settingsStorage = storage.ConfigStorage[*Settings, Settings]
+
 func main() {
 	if err := rootCmd().ExecuteContext(context.Background()); err != nil {
 		os.Exit(1)
@@ -51,7 +54,7 @@ func rootCmd() *cobra.Command {
 
 	// withStorages opens the database, runs fn with both storages and shows
 	// the settings.
-	withStorages := func(fn func(ctx context.Context, st *bolt.Storage, cs storage.ConfigStorage[*Settings, Settings]) error) func(*cobra.Command, []string) error {
+	withStorages := func(fn func(ctx context.Context, st *bolt.Storage, cs settingsStorage) error) func(*cobra.Command, []string) error {
 		return func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 
@@ -86,7 +89,7 @@ func rootCmd() *cobra.Command {
 			Use:   "show",
 			Short: "Show the settings and the entries of the bucket",
 			Args:  cobra.NoArgs,
-			RunE: withStorages(func(context.Context, *bolt.Storage, storage.ConfigStorage[*Settings, Settings]) error {
+			RunE: withStorages(func(context.Context, *bolt.Storage, settingsStorage) error {
 				return nil
 			}),
 		},
@@ -95,7 +98,7 @@ func rootCmd() *cobra.Command {
 			Short: "Set a setting",
 			Args:  cobra.ExactArgs(2),
 			RunE: func(cmd *cobra.Command, args []string) error {
-				return withStorages(func(ctx context.Context, st *bolt.Storage, cs storage.ConfigStorage[*Settings, Settings]) error {
+				return withStorages(func(ctx context.Context, st *bolt.Storage, cs settingsStorage) error {
 					return set(ctx, st, cs, args[0], args[1])
 				})(cmd, args)
 			},
@@ -105,7 +108,7 @@ func rootCmd() *cobra.Command {
 			Short: "Delete a setting, which gets its default again",
 			Args:  cobra.ExactArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {
-				return withStorages(func(ctx context.Context, st *bolt.Storage, _ storage.ConfigStorage[*Settings, Settings]) error {
+				return withStorages(func(ctx context.Context, st *bolt.Storage, _ settingsStorage) error {
 					// removed from the bucket, with the keys below it
 					return st.Delete(ctx, args[0])
 				})(cmd, args)
@@ -119,7 +122,7 @@ func rootCmd() *cobra.Command {
 // set parses val with the config storage and writes only key to the bucket.
 // Save would write every setting, missing ones as zero values that override
 // the defaults.
-func set(ctx context.Context, st *bolt.Storage, cs storage.ConfigStorage[*Settings, Settings], key, val string) error {
+func set(ctx context.Context, st *bolt.Storage, cs settingsStorage, key string, val string) error {
 	if err := cs.Set(ctx, key, val); err != nil {
 		return err
 	}

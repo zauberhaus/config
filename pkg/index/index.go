@@ -83,13 +83,12 @@ func (v Index) String() string {
 		items = append(items, map[string]any{k: map[string]any{v.Path: fmt.Sprintf("%v", v.Type)}})
 	}
 
-	date, err := yaml.Marshal(items)
+	data, err := yaml.Marshal(items)
 	if err != nil {
 		return err.Error()
-	} else {
-		return string(date)
 	}
 
+	return string(data)
 }
 
 // Split splits a variable name, without the prefix, into its key in the index
@@ -185,13 +184,9 @@ func (v Index) SettingKey(path string) (string, bool) {
 func (v Index) Exists(name string) bool {
 	name = braces.ReplaceAllString(name, "[]")
 
-	for k := range v {
-		if name == k {
-			return true
-		}
-	}
+	_, ok := v[name]
 
-	return false
+	return ok
 }
 
 func (v Index) PathExists(name string) bool {
@@ -215,7 +210,7 @@ func (d Index) Keys() []string {
 func (d Index) Items() []Item {
 	items := slices.Collect(maps.Values(d))
 
-	sort.Slice(items, func(i, j int) bool {
+	sort.Slice(items, func(i int, j int) bool {
 		v1 := items[i]
 		v2 := items[j]
 
@@ -225,7 +220,7 @@ func (d Index) Items() []Item {
 	return items
 }
 
-func collect(v reflect.Type, tag, path, setting []string, skip bool, d map[string]string) (map[string]Item, error) {
+func collect(v reflect.Type, tag []string, path []string, setting []string, skip bool, d map[string]string) (map[string]Item, error) {
 	m := map[string]Item{}
 	isPtr := false
 
@@ -282,14 +277,13 @@ func collect(v reflect.Type, tag, path, setting []string, skip bool, d map[strin
 
 			if len(tmp) > 0 {
 				return nil, fmt.Errorf("can't skip slice, array or map: %v", strings.Join(path, "."))
-			} else {
-				return m, nil
 			}
+
+			return m, nil
 		}
 
 	case reflect.Struct:
 		if !skip && len(path) > 0 {
-
 			m[strings.Join(tag, "_")] = Item{
 				Path:     strings.Join(path, "."),
 				Setting:  settingOf(setting),
@@ -298,7 +292,7 @@ func collect(v reflect.Type, tag, path, setting []string, skip bool, d map[strin
 			}
 		}
 
-		for i := 0; i < v.NumField(); i++ {
+		for i := range v.NumField() {
 			field := v.Field(i)
 
 			if field.IsExported() {
@@ -426,12 +420,16 @@ func settingOf(keys []string) string {
 
 // insert adds the items of src to dst. Two fields with the same environment
 // variable name are an error, otherwise one of them couldn't be set.
-func insert(dst, src map[string]Item) error {
+func insert(dst map[string]Item, src map[string]Item) error {
 	for _, k := range slices.Sorted(maps.Keys(src)) {
 		item := src[k]
 
 		if p, ok := dst[k]; ok && p.Path != item.Path {
-			return fmt.Errorf("environment variable %q is used by %s and %s", k, min(p.Path, item.Path), max(p.Path, item.Path))
+			return fmt.Errorf("environment variable %q is used by %s and %s",
+				k,
+				min(p.Path, item.Path),
+				max(p.Path, item.Path),
+			)
 		}
 
 		dst[k] = item

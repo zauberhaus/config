@@ -35,7 +35,7 @@ type MyConfig struct {
 }
 
 // mask hides the tokens, unless they name where the token is
-func mask(setting, value string) string {
+func mask(setting string, value string) string {
 	if strings.HasSuffix(setting, ".token") && !strings.HasPrefix(value, "env:") {
 		return "(set)"
 	}

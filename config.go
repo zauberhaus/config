@@ -51,9 +51,11 @@ func DefaultConfigFile(options ...Option) (string, error) {
 
 // ConfigPaths returns the directories Load searches for a config file with the
 // same options, as absolute paths in search order: the WithPaths directories,
-// the working directory with WithWorkingDir, and the home directory. They are
-// listed whether they exist or not. Load doesn't search them if the file is
-// given with WithFile, --config or <NAME>_CONFIG (see DefaultConfigFile).
+// the app folder in the user config directory (os.UserConfigDir, joined
+// with the WithName name; none without a name), the working directory with
+// WithWorkingDir, and the home directory. They are listed whether they exist
+// or not. Load doesn't search them if the file is given with WithFile,
+// --config or <NAME>_CONFIG (see DefaultConfigFile).
 func ConfigPaths(options *ConfigOptions) ([]string, error) {
 	if options == nil {
 		options = GetConfigOptions()
@@ -78,8 +80,7 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 		return nil, "", err
 	}
 
-	np := *new(T)
-	cfg := &np
+	cfg := new(T)
 
 	err = defaults.Set(cfg, o.Defaults)
 	if err != nil {
@@ -89,7 +90,7 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 	if len(o.Index) == 0 {
 		d, err := index.New[T](o.Replacer)
 		if err != nil {
-			return *new(P), "", err
+			return nil, "", err
 		}
 
 		o.Index = d
@@ -103,7 +104,8 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 		}
 	}
 
-	if len(o.File) > 0 && !(o.OptionalFile && missing(o.File)) {
+	// an optional file that is missing is skipped
+	if len(o.File) > 0 && (!o.OptionalFile || !missing(o.File)) {
 		data, err := readConfigFile(o.File, searched, o.WorldWritable)
 		if err != nil {
 			return nil, o.File, err
@@ -137,41 +139,38 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 		var changed []string
 
 		// set default values for struct pointer if set by config file
-		if len(optional) > 0 {
-
-			for _, v := range optional {
-				ok, err := lookup.Exists(cfg, v)
-				if err != nil {
-					return nil, "", err
-				}
-
-				if ok {
-					changed = append(changed, v)
-				}
+		for _, v := range optional {
+			ok, err := lookup.Exists(cfg, v)
+			if err != nil {
+				return nil, "", err
 			}
 
-			// set defaults and reload config file
-			if len(changed) > 0 {
-				tmp, err := newConfig[T](o.Defaults, changed...)
-				if err != nil {
-					return nil, "", err
-				}
-
-				switch o.FileType {
-				case types.JSON:
-					err = json.Unmarshal(data, tmp)
-				case types.YAML:
-					err = yaml.Unmarshal(data, tmp)
-				default:
-					return nil, o.File, fmt.Errorf("unknown file type: %s (%v)", o.File, o.FileType)
-				}
-
-				if err != nil {
-					return nil, o.File, err
-				}
-
-				cfg = tmp
+			if ok {
+				changed = append(changed, v)
 			}
+		}
+
+		// set defaults and reload config file
+		if len(changed) > 0 {
+			tmp, err := newConfig[T](o.Defaults, changed...)
+			if err != nil {
+				return nil, "", err
+			}
+
+			switch o.FileType {
+			case types.JSON:
+				err = json.Unmarshal(data, tmp)
+			case types.YAML:
+				err = yaml.Unmarshal(data, tmp)
+			default:
+				return nil, o.File, fmt.Errorf("unknown file type: %s (%v)", o.File, o.FileType)
+			}
+
+			if err != nil {
+				return nil, o.File, err
+			}
+
+			cfg = tmp
 		}
 
 		// fields with the tag storage:"-" keep their defaults
@@ -210,9 +209,13 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 
 	if len(o.Name) > 0 {
 		// the variable of the config file doesn't set a field
-		_, err = env.Set(cfg, env.WithName(o.Name), env.WithStrict(o.Strict), env.WithIndex(o.Index), env.WithParserHooks(o.Hooks...),
+		_, err = env.Set(cfg,
+			env.WithName(o.Name),
+			env.WithStrict(o.Strict),
+			env.WithIndex(o.Index),
+			env.WithParserHooks(o.Hooks...),
 			env.WithIgnore(ConfigEnv(o.Name)),
-			env.WithCallback(func(path, name string) {
+			env.WithCallback(func(path string, name string) {
 				o.record(path, source.Source{Kind: source.Env, Name: name})
 			}))
 		if err != nil {
@@ -222,7 +225,7 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 
 	if o.Flags != nil {
 		err = flags.SetFlags(cfg, o.Flags, flags.WithParserHooks(o.Hooks...),
-			flags.WithCallback(func(path, flag string) {
+			flags.WithCallback(func(path string, flag string) {
 				o.record(path, source.Source{Kind: source.Flag, Name: flag})
 			}))
 		if err != nil {
@@ -275,9 +278,8 @@ func fit(idx index.Index, path string, v any) (any, error) {
 	var (
 		item  index.Item
 		found bool
+		ptr   bool
 	)
-
-	ptr := false
 
 	for _, it := range idx {
 		if it.Path == key && it.Type != nil {
@@ -369,7 +371,7 @@ func (o *ConfigOptions) finalize(cfg any) error {
 // differ between the YAML nodes a, before, and b, after: the values, and
 // empty mappings and lists, that changed or are new. A list whose length
 // changed is recorded as a whole. Settings that are gone aren't recorded.
-func recordChanges(s *source.Sources, src source.Source, a, b *yaml.Node, key string) {
+func recordChanges(s *source.Sources, src source.Source, a *yaml.Node, b *yaml.Node, key string) {
 	switch {
 	case b.Kind == yaml.MappingNode && len(b.Content) > 0:
 		for i := 0; i+1 < len(b.Content); i += 2 {
@@ -382,8 +384,11 @@ func recordChanges(s *source.Sources, src source.Source, a, b *yaml.Node, key st
 			recordChanges(s, src, a.Content[i], b.Content[i], fmt.Sprintf("%s[%d]", key, i))
 		}
 	case key == "":
-	case a == nil || a.Kind != b.Kind || a.Tag != b.Tag || a.Value != b.Value || len(a.Content) != len(b.Content):
-		s.Set(key, src)
+	default:
+		changed := a == nil || a.Kind != b.Kind || a.Tag != b.Tag || a.Value != b.Value || len(a.Content) != len(b.Content)
+		if changed {
+			s.Set(key, src)
+		}
 	}
 }
 
@@ -543,48 +548,36 @@ func (o *ConfigOptions) findConfigFile() (string, types.FileType, bool, error) {
 		name = "config"
 	}
 
+	// the file given with --config, else with the variable
+	var given string
 	if o.Flags != nil && len(o.Flags.Flags()) > 0 {
-		flag := o.Flags.Flag("config")
-		if flag != nil && flag.Changed() && flag.Type() == flags.String {
-			if tmp, ok := flag.Value().(string); ok && len(tmp) > 0 {
-				if hasParentRef(tmp) {
-					return "", types.UnknownFileType, false, fmt.Errorf("path traversal attempt: '%s'", tmp)
-				}
-				fp := filepath.Clean(tmp)
-
-				name, err := filepath.Abs(fp)
-				if err != nil {
-					return "", types.UnknownFileType, false, fmt.Errorf("invalid path '%s': %w", fp, err)
-				}
-
-				ft, err := GetFileType(name, o.Extensions...)
-				if err != nil || ft == types.UnknownFileType {
-					return "", types.UnknownFileType, false, fmt.Errorf("unknown file type: %s", name)
-				}
-
-				return name, ft, false, nil
-			}
+		if flag := o.Flags.Flag("config"); flag != nil && flag.Changed() && flag.Type() == flags.String {
+			given, _ = flag.Value().(string)
 		}
 	}
 
-	tmp := os.Getenv(envVar)
-	if tmp != "" {
-		if hasParentRef(tmp) {
-			return "", types.UnknownFileType, false, fmt.Errorf("path traversal attempt: '%s'", tmp)
-		}
-		fp := filepath.Clean(tmp)
+	if given == "" {
+		given = os.Getenv(envVar)
+	}
 
-		name, err := filepath.Abs(fp)
+	if given != "" {
+		if hasParentRef(given) {
+			return "", types.UnknownFileType, false, fmt.Errorf("path traversal attempt: '%s'", given)
+		}
+
+		fp := filepath.Clean(given)
+
+		abs, err := filepath.Abs(fp)
 		if err != nil {
 			return "", types.UnknownFileType, false, fmt.Errorf("invalid path '%s': %w", fp, err)
 		}
 
-		ft, err := GetFileType(name, o.Extensions...)
+		ft, err := GetFileType(abs, o.Extensions...)
 		if err != nil || ft == types.UnknownFileType {
-			return "", types.UnknownFileType, false, fmt.Errorf("unknown file type: %s", name)
+			return "", types.UnknownFileType, false, fmt.Errorf("unknown file type: %s", abs)
 		}
 
-		return name, ft, false, nil
+		return abs, ft, false, nil
 	}
 
 	paths, skipped, err := o.searchPaths()
@@ -594,38 +587,32 @@ func (o *ConfigOptions) findConfigFile() (string, types.FileType, bool, error) {
 
 	usable := false
 
-	for _, fp := range paths {
-		entries, err := os.ReadDir(fp)
+	for _, dir := range paths {
+		// a directory that can't be opened can't be searched
+		f, err := os.Open(dir) // #nosec G304 -- a search directory, only opened to check it
 		if err != nil {
 			skipped = append(skipped, err)
 			continue
 		}
 
+		_ = f.Close()
+
 		usable = true
 
-		for _, e := range entries {
-			filename := e.Name()
+		// hidden files aren't config files
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
 
-			if e.IsDir() || len(filename) < 4 || filename[0] == '.' {
-				continue
+		// one lookup per extension, in their order, instead of listing the
+		// directory, which may be large (the home directory)
+		for _, ext := range o.Extensions {
+			file := filepath.Join(dir, name+ext.Name)
+
+			// a symlink is checked when the file is read
+			if info, err := os.Lstat(file); err == nil && !info.IsDir() {
+				return file, ext.FileType, true, nil
 			}
-
-			ext := filepath.Ext(filename)
-			if ext == "" {
-				continue
-			}
-
-			base := strings.TrimSuffix(filename, ext)
-			if base != name {
-				continue
-			}
-
-			ft, err := GetFileType(filename, o.Extensions...)
-			if err != nil || ft == types.UnknownFileType {
-				continue
-			}
-
-			return filepath.Join(fp, filename), ft, true, nil
 		}
 	}
 
@@ -658,32 +645,51 @@ func (o *ConfigOptions) searchPaths() (paths []string, skipped []error, err erro
 
 	dirs := slices.Clone(o.Paths)
 
-	// The working directory is opt-in: a config file in an untrusted directory
-	// would otherwise silently change the settings of every tool run there.
-	if o.WorkingDir {
-		cwd, err := os.Getwd()
-		if err == nil {
-			dirs = append(dirs, cwd)
-		} else if err = skip(fmt.Errorf("get current index failed: %v", err)); err != nil {
+	// add adds the directory a lookup found, or handles the lookup's error.
+	add := func(what string, dir string, err error) error {
+		if err != nil {
+			return skip(fmt.Errorf("get %s failed: %w", what, err))
+		}
+
+		dirs = append(dirs, dir)
+
+		return nil
+	}
+
+	// the app's folder in the user config directory, e.g. ~/.config/my-app;
+	// without a name there is no app folder
+	if o.Name != "" {
+		dir, err := os.UserConfigDir()
+		if err := add("config dir", filepath.Join(dir, o.Name), err); err != nil {
 			return nil, nil, err
 		}
 	}
 
-	// Find home index.
+	// The working directory is opt-in: a config file in an untrusted directory
+	// would otherwise silently change the settings of every tool run there.
+	if o.WorkingDir {
+		cwd, err := os.Getwd()
+		if err := add("working dir", cwd, err); err != nil {
+			return nil, nil, err
+		}
+	}
+
 	home, err := os.UserHomeDir()
-	if err == nil {
-		dirs = append(dirs, home)
-	} else if err = skip(fmt.Errorf("get homedir failed: %v", err)); err != nil {
+	if err := add("homedir", home, err); err != nil {
 		return nil, nil, err
 	}
 
 	for _, dir := range dirs {
 		fp, err := filepath.Abs(dir) // also cleans the path
-		if err == nil {
-			paths = append(paths, fp)
-		} else if err = skip(fmt.Errorf("invalid path '%s': %w", dir, err)); err != nil {
-			return nil, nil, err
+		if err != nil {
+			if err := skip(fmt.Errorf("invalid path '%s': %w", dir, err)); err != nil {
+				return nil, nil, err
+			}
+
+			continue
 		}
+
+		paths = append(paths, fp)
 	}
 
 	if o.SkipPathErrors && len(paths) == 0 {
@@ -698,10 +704,6 @@ func hasParentRef(path string) bool {
 	return slices.Contains(strings.Split(filepath.ToSlash(path), "/"), "..")
 }
 
-// readConfigFile reads a config file. A file found in a search directory is
-// opened in that directory as root, so a symlink can't point outside of it.
-// The file must be a regular file and, unless worldWritable is set, must not
-// be writable by others.
 // missing is true if file doesn't exist.
 func missing(file string) bool {
 	_, err := os.Stat(file)
@@ -709,6 +711,10 @@ func missing(file string) bool {
 	return std_errors.Is(err, os.ErrNotExist)
 }
 
+// readConfigFile reads a config file. A file found in a search directory is
+// opened in that directory as root, so a symlink can't point outside of it.
+// The file must be a regular file and, unless worldWritable is set, must not
+// be writable by others.
 func readConfigFile(name string, rooted bool, worldWritable bool) ([]byte, error) {
 	var (
 		stat = os.Stat

@@ -34,7 +34,7 @@ var files = map[string]string{
 }
 
 // write writes a config file into a new directory.
-func write(t *testing.T, name, data string) string {
+func write(t *testing.T, name string, data string) string {
 	t.Helper()
 
 	path := filepath.Join(t.TempDir(), name)
@@ -44,7 +44,7 @@ func write(t *testing.T, name, data string) string {
 }
 
 func TestNewFileStorage(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 
 	for name, data := range files {
 		t.Run(name, func(t *testing.T) {
@@ -179,16 +179,29 @@ func TestNewFileStorage_Errors(t *testing.T) {
 }
 
 // Without a config file, the storage has the defaults and the first Set
-// creates the first default file.
+// creates the default file: YAML if an extension allows it.
 func TestFileStorage_DefaultFile(t *testing.T) {
 	tests := map[string]struct {
 		options  []config.Option
 		file     string
 		expected string
 	}{
-		"json": {
+		"yaml": {
+			file:     "app.yaml",
+			expected: "port: 9000\nhost: h\n",
+		},
+		"json only": {
+			options:  []config.Option{config.WithExtension(".json", types.JSON)},
 			file:     "app.json",
 			expected: "{\n  \"port\": 9000,\n  \"host\": \"h\"\n}\n",
+		},
+		"first yaml extension": {
+			options: []config.Option{config.WithExtensions([]types.Extension{
+				{Name: ".json", FileType: types.JSON},
+				{Name: ".yml", FileType: types.YAML},
+			})},
+			file:     "app.yml",
+			expected: "port: 9000\nhost: h\n",
 		},
 		"extension": {
 			options:  []config.Option{config.WithExtension(".yml", types.YAML)},
@@ -254,13 +267,13 @@ func TestFileStorage_DefaultFileErrors(t *testing.T) {
 	s, err := storage.NewFileStorage[*fileConfig](ctx, config.WithPaths(dir), config.WithName("app"))
 	require.NoError(t, err)
 
-	path := filepath.Join(dir, "app.json")
-	require.NoError(t, os.WriteFile(path, []byte(`{"host": "other"}`), 0o600))
+	path := filepath.Join(dir, "app.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("host: other # kept\n"), 0o600))
 	require.NoError(t, s.Set(ctx, "port", 1))
 
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"host": "other", "port": 1}`, string(data))
+	assert.Equal(t, "host: other # kept\nport: 1\n", string(data))
 	assert.Equal(t, "other", s.Config().Host)
 
 	// no search directory exists: read-only
@@ -270,7 +283,7 @@ func TestFileStorage_DefaultFileErrors(t *testing.T) {
 
 	err = s.Set(ctx, "port", 1)
 	require.ErrorIs(t, err, storage.ErrReadOnly)
-	require.ErrorContains(t, err, "no directory to create the config file app.json in")
+	require.ErrorContains(t, err, "no directory to create the config file app.yaml in")
 	assert.Equal(t, 8080, s.Config().Port)
 }
 
@@ -293,7 +306,7 @@ func TestFileStorage_DefaultFileReadOnly(t *testing.T) {
 
 	err = s.Set(ctx, "port", 1)
 	require.ErrorIs(t, err, storage.ErrReadOnly)
-	require.ErrorContains(t, err, "can't create "+filepath.Join(dir, "app.json"))
+	require.ErrorContains(t, err, "can't create "+filepath.Join(dir, "app.yaml"))
 
 	// checked again by Load
 	require.NoError(t, os.Chmod(dir, 0o700))
@@ -308,7 +321,7 @@ func TestFileStorage_Errors(t *testing.T) {
 	s, err := storage.NewFileStorage[*fileConfig](t.Context(), config.WithFile(file))
 	require.NoError(t, err)
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
 	_, err = s.All(ctx)
@@ -318,7 +331,7 @@ func TestFileStorage_Errors(t *testing.T) {
 	require.ErrorIs(t, s.Set(ctx, "host", "h"), context.Canceled)
 	require.ErrorIs(t, s.Delete(ctx, "host"), context.Canceled)
 
-	ctx = context.Background()
+	ctx = t.Context()
 
 	_, err = s.Get(ctx, "missing")
 	require.Error(t, err)

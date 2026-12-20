@@ -60,7 +60,7 @@ func (s *configStorage[P, T]) setChecked(key string, val any) error {
 
 // checkReadonly fails if a read-only field of t has a different value in
 // after than in before. Added or removed values are accepted.
-func checkReadonly(t reflect.Type, before, after map[string]any) error {
+func checkReadonly(t reflect.Type, before map[string]any, after map[string]any) error {
 	for _, k := range slices.Sorted(maps.Keys(before)) {
 		if !index.IsReadonly(t, k) {
 			continue

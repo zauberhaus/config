@@ -102,7 +102,7 @@ func TestValues_Mask(t *testing.T) {
 	t.Setenv("APP_SINKS[1]_TOKEN", "env:TOKEN")
 	t.Setenv("APP_SINKS[0]_TYPE", "http")
 
-	mask := func(setting, value string) string {
+	mask := func(setting string, value string) string {
 		if strings.HasSuffix(setting, ".token") && !strings.HasPrefix(value, "env:") {
 			return "(set)"
 		}

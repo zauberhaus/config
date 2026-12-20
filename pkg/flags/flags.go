@@ -122,18 +122,14 @@ func (f *Flags) BindCmdFlagFunc(cmd *cobra.Command, target string, source string
 		return fmt.Errorf("source flag not found: %s -> %s", source, target)
 	}
 
-	if len(f.dict) > 0 {
-		if t, ok := f.dict.Find(target); ok {
-			target = t
-		} else {
-			t := strings.ToLower(target)
-			if !f.dict.PathExists(t) {
-				return fmt.Errorf("target field not found: %s", target)
-			} else {
-				target = t
-			}
-		}
-	} else {
+	switch t, found := f.dict.Find(target); {
+	case len(f.dict) == 0:
+		target = strings.ToLower(target)
+	case found:
+		target = t
+	case !f.dict.PathExists(strings.ToLower(target)):
+		return fmt.Errorf("target field not found: %s", target)
+	default:
 		target = strings.ToLower(target)
 	}
 
@@ -229,7 +225,9 @@ func (f *Flags) findTarget(flag *pflag.Flag) (index.Item, bool) {
 
 	// a struct can't be set from a single flag, unless it parses text like
 	// time.Time or the flag holds the struct itself (a pflag.Value)
-	if item.Type.Kind() == reflect.Struct && !reflect.PointerTo(item.Type).Implements(textUnmarshaler) && valueOf(flag.Value, item.Type) == nil {
+	isStruct := item.Type.Kind() == reflect.Struct
+	parsesText := reflect.PointerTo(item.Type).Implements(textUnmarshaler)
+	if isStruct && !parsesText && valueOf(flag.Value, item.Type) == nil {
 		return index.Item{}, false
 	}
 
@@ -275,7 +273,6 @@ func (f *Flags) BindFlag(fs *pflag.FlagSet, target string, flag *pflag.Flag) err
 }
 
 func (f *Flags) BindFlagFunc(fs *pflag.FlagSet, target string, flag *pflag.Flag, get func(val any) (any, error)) error {
-
 	if len(target) == 0 {
 		return errors.New("empty target name")
 	}
@@ -368,20 +365,22 @@ func SetFlags[T any](value T, f *Flags, options ...Option) error {
 
 	for _, k := range slices.Sorted(maps.Keys(f.flags)) {
 		v := f.flags[k]
-		if v.flag.Changed {
-			val, err := v.getValue()
-			if err != nil {
-				return config_errors.Wrap("flag", v.flag.Name, v.flag.Value.String(), err)
-			}
+		if !v.flag.Changed {
+			continue
+		}
 
-			_, err = lookup.Set(value, k, val, o.Hooks...)
-			if err != nil {
-				return config_errors.Wrap("flag", v.flag.Name, val, err)
-			}
+		val, err := v.getValue()
+		if err != nil {
+			return config_errors.Wrap("flag", v.flag.Name, v.flag.Value.String(), err)
+		}
 
-			if o.Callback != nil {
-				o.Callback(k, v.flag.Name)
-			}
+		_, err = lookup.Set(value, k, val, o.Hooks...)
+		if err != nil {
+			return config_errors.Wrap("flag", v.flag.Name, val, err)
+		}
+
+		if o.Callback != nil {
+			o.Callback(k, v.flag.Name)
 		}
 	}
 

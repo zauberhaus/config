@@ -58,8 +58,10 @@ func GetFileType(path string, extensions ...Extension) (FileType, error) {
 		}
 
 		return UnknownFileType, nil
-	} else if err != nil {
-		return UnknownFileType, err // Handles non-existent files or permission errors
+	}
+
+	if err != nil {
+		return UnknownFileType, err // e.g. a permission error
 	}
 
 	// check if is dir

@@ -43,7 +43,7 @@ func configFlag(t *testing.T, value string, set bool) *flags.Flags {
 }
 
 // writeConfig writes a config file setting host into a new directory.
-func writeConfig(t *testing.T, name, host string) string {
+func writeConfig(t *testing.T, name string, host string) string {
 	t.Helper()
 
 	file := filepath.Join(t.TempDir(), name)

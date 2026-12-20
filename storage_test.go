@@ -343,7 +343,7 @@ func TestLoad_StorageMock(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		s := types.NewMockStorage(ctrl)
 
-		ctx := context.WithValue(context.Background(), key{}, "marker")
+		ctx := context.WithValue(t.Context(), key{}, "marker")
 
 		s.EXPECT().All(ctx).Return(map[string]any{"host": "ctx.host.com"}, nil)
 
@@ -380,7 +380,7 @@ func TestLoad_StorageMock(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		s := types.NewMockStorage(ctrl)
 
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 
 		s.EXPECT().All(gomock.Any()).DoAndReturn(func(ctx context.Context) (map[string]any, error) {

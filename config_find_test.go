@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zauberhaus/config"
+	"github.com/zauberhaus/config/pkg/types"
 )
 
 // chdir changes the working directory for the duration of the test.
@@ -55,6 +56,24 @@ func TestLoad_FindConfigFile(t *testing.T) {
 		assert.Equal(t, "real.host.com", cfg.Host)
 	})
 
+	t.Run("takes the extensions in their order", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "find-app.json"), []byte(`{"host": "json"}`), 0644))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "find-app.yaml"), []byte("host: yaml\n"), 0644))
+
+		cfg, f, err := config.Load[*TestLoadConfig](config.WithName("find-app"), config.WithPaths(dir))
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(dir, "find-app.json"), f, ".json comes first by default")
+		assert.Equal(t, "json", cfg.Host)
+
+		yamlFirst := config.WithExtensions([]types.Extension{{Name: ".yaml", FileType: types.YAML}, {Name: ".json", FileType: types.JSON}})
+
+		cfg, f, err = config.Load[*TestLoadConfig](config.WithName("find-app"), config.WithPaths(dir), yamlFirst)
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(dir, "find-app.yaml"), f)
+		assert.Equal(t, "yaml", cfg.Host)
+	})
+
 	t.Run("ignores files with an unknown extension", func(t *testing.T) {
 		noise := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(noise, "find-app.txt"), []byte(`{"host": "txt"}`), 0644))
@@ -91,11 +110,12 @@ func TestLoad_FindConfigFile(t *testing.T) {
 		}
 
 		t.Setenv("HOME", "")
+		t.Setenv("XDG_CONFIG_HOME", "")
 
 		cfg, _, err := config.Load[*TestLoadConfig](config.WithName("find-app"))
 		assert.Nil(t, cfg)
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "get homedir failed")
+		assert.Contains(t, err.Error(), "get config dir failed") // the config dir is below home too
 	})
 
 	t.Run("error if the working directory is gone", func(t *testing.T) {
@@ -114,7 +134,7 @@ func TestLoad_FindConfigFile(t *testing.T) {
 		cfg, _, err := config.Load[*TestLoadConfig](config.WithName("find-app"), config.WithWorkingDir(true))
 		assert.Nil(t, cfg)
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "get current index failed")
+		assert.Contains(t, err.Error(), "get working dir failed")
 	})
 }
 
@@ -226,7 +246,7 @@ func TestLoad_FileChecks(t *testing.T) {
 
 	chdir(t, t.TempDir())
 
-	writeFile := func(t *testing.T, dir, name string, mode os.FileMode) string {
+	writeFile := func(t *testing.T, dir string, name string, mode os.FileMode) string {
 		t.Helper()
 
 		file := filepath.Join(dir, name)
@@ -400,27 +420,37 @@ func TestDefaultConfigFile(t *testing.T) {
 func TestConfigPaths(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", "") // Linux: the config dir is then below home
+
+	configDir, err := os.UserConfigDir()
+	require.NoError(t, err)
 
 	cwd := t.TempDir()
 	chdir(t, cwd)
 
-	cwd, err := os.Getwd() // resolves symlinks in the temp dir
+	cwd, err = os.Getwd() // resolves symlinks in the temp dir
 	require.NoError(t, err)
 
 	t.Run("home only", func(t *testing.T) {
 		got, err := config.ConfigPaths(nil)
 		require.NoError(t, err)
-		assert.Equal(t, []string{home}, got)
+		assert.Equal(t, []string{home}, got, "no app folder without a name")
+	})
+
+	t.Run("app folder with a name", func(t *testing.T) {
+		got, err := config.ConfigPaths(config.GetConfigOptions(config.WithName("my-app")))
+		require.NoError(t, err)
+		assert.Equal(t, []string{filepath.Join(configDir, "my-app"), home}, got)
 	})
 
 	t.Run("search order, absolute and clean", func(t *testing.T) {
 		paths := []string{"/etc/app/", "missing"}
 
-		opts := config.GetConfigOptions(config.WithPaths(paths...), config.WithWorkingDir(true))
+		opts := config.GetConfigOptions(config.WithName("my-app"), config.WithPaths(paths...), config.WithWorkingDir(true))
 
 		got, err := config.ConfigPaths(opts)
 		require.NoError(t, err)
-		assert.Equal(t, []string{"/etc/app", filepath.Join(cwd, "missing"), cwd, home}, got)
+		assert.Equal(t, []string{"/etc/app", filepath.Join(cwd, "missing"), filepath.Join(configDir, "my-app"), cwd, home}, got)
 		assert.Equal(t, []string{"/etc/app/", "missing"}, paths, "the options must not be changed")
 	})
 
@@ -432,11 +462,30 @@ func TestConfigPaths(t *testing.T) {
 		assert.Equal(t, []string{home}, got)
 	})
 
+	t.Run("found in the app folder", func(t *testing.T) {
+		type Config struct{ Host string }
+
+		dir := filepath.Join(configDir, "my-app")
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+
+		file := filepath.Join(dir, "my-app.yaml")
+		require.NoError(t, os.WriteFile(file, []byte("host: from-app-folder\n"), 0o600))
+
+		cfg, used, err := config.Load[*Config](config.WithName("my-app"))
+		require.NoError(t, err)
+		assert.Equal(t, file, used)
+		assert.Equal(t, "from-app-folder", cfg.Host)
+	})
+
 	t.Run("no home directory", func(t *testing.T) {
 		t.Setenv("HOME", "")
 
 		got, err := config.ConfigPaths(nil)
 		assert.ErrorContains(t, err, "get homedir failed")
+		assert.Nil(t, got)
+
+		got, err = config.ConfigPaths(config.GetConfigOptions(config.WithName("my-app")))
+		assert.ErrorContains(t, err, "get config dir failed")
 		assert.Nil(t, got)
 	})
 }
@@ -446,6 +495,7 @@ func TestSkipPathErrors(t *testing.T) {
 
 	setup := func(t *testing.T) (string, string) {
 		t.Setenv("HOME", "")
+		t.Setenv("XDG_CONFIG_HOME", "")
 		t.Setenv("CONFIG", "")
 
 		dir := t.TempDir()
@@ -461,7 +511,7 @@ func TestSkipPathErrors(t *testing.T) {
 		dir, _ := setup(t)
 
 		_, _, err := config.Load[*Config](name, config.WithPaths(dir))
-		assert.ErrorContains(t, err, "get homedir failed")
+		assert.ErrorContains(t, err, "get config dir failed")
 	})
 
 	t.Run("uses the other paths", func(t *testing.T) {
@@ -497,6 +547,7 @@ func TestSkipPathErrors(t *testing.T) {
 
 		_, _, err := config.Load[*Config](name, config.WithPaths(filepath.Join(dir, "missing")), config.SkipPathErrors)
 		assert.ErrorContains(t, err, "no usable config search path")
+		assert.ErrorContains(t, err, "get config dir failed")
 		assert.ErrorContains(t, err, "get homedir failed")
 		assert.ErrorIs(t, err, os.ErrNotExist)
 	})

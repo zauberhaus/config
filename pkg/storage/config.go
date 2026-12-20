@@ -144,8 +144,7 @@ func (s *configStorage[P, T]) Save(ctx context.Context) error {
 			continue
 		}
 
-		err := s.st.Set(ctx, k, v)
-		if err != nil {
+		if err := s.st.Set(ctx, k, v); err != nil {
 			return err
 		}
 	}

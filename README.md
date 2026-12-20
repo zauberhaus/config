@@ -105,10 +105,11 @@ More in the `examples/` directory:
 3. the file named by the `<NAME>_CONFIG` environment variable, or else
 4. the first file named `<name>.json`, `<name>.yaml` or `<name>.yml` found in these directories, in this order:
    1. the directories given with `config.WithPaths`,
-   2. the current working directory, **only** with `config.WithWorkingDir(true)`,
-   3. the home directory.
+   2. the app folder `<name>` in the user config directory (`os.UserConfigDir`), e.g. `~/.config/my-app` on Linux, `~/Library/Application Support/my-app` on macOS or `%AppData%\my-app` on Windows; only with `config.WithName`,
+   3. the current working directory, **only** with `config.WithWorkingDir(true)`,
+   4. the home directory.
 
-`<name>` is the name given with `config.WithName`, or `config` without one. `config.WithExtension` and `config.WithExtensions` change the accepted file extensions. A file given with `--config` or the environment variable that exists but has another extension is detected by its content.
+`<name>` is the name given with `config.WithName`, or `config` without one. `config.WithExtension` and `config.WithExtensions` change the accepted file extensions; in a directory with more than one such file, the first extension in the list wins (`.json` by default). The extension must match exactly: `my-app.YAML` isn't found. A file given with `--config` or the environment variable that exists but has another extension is detected by its content.
 
 **The environment variable** is the name in SNAKE_CASE with `_CONFIG`: `MY_APP_CONFIG` for `my-app`, `myApp` or `MY_APP`. Without `config.WithName` it's `CONFIG`. With a name, a plain `CONFIG` is ignored. `config.ConfigEnv("my-app")` returns the name.
 
@@ -139,10 +140,10 @@ file, err := config.DefaultConfigFile(config.WithName("my-app"))
 `config.ConfigPaths` returns the directories of step 4 for the same options, for example to show users where a config file can go:
 
 ```go
-dirs, err := config.ConfigPaths(config.WithPaths("/etc/my-app"))
+dirs, err := config.ConfigPaths(config.GetConfigOptions(config.WithPaths("/etc/my-app")))
 ```
 
-A search directory that doesn't exist or can't be read is ignored, but `Load` fails if it can't determine the home or working directory, e.g. because `$HOME` isn't set. With `config.SkipPathErrors`, such a directory is skipped too, and `Load` only fails if none of the search directories can be read.
+A search directory that doesn't exist or can't be read is ignored, but `Load` fails if it can't determine the app folder, the working or the home directory, e.g. because `$HOME` isn't set. With `config.SkipPathErrors`, such a directory is skipped too, and `Load` only fails if none of the search directories can be read.
 
 The current working directory isn't searched by default. Otherwise a config file in any directory a tool is run from, such as a freshly cloned repository, would silently change its settings.
 
@@ -474,7 +475,7 @@ cfg, _, err := config.Load[*MyConfig](config.WithName("my-app"), config.WithStor
 - `Delete` removes the settings it changes from the file, so they get their defaults again.
 - Before the file is replaced, the config is loaded with the new file and all the options. If that fails (a finalizer that checks the config, say), the file is left as it was, the change is dropped, and the error wraps `storage.ErrInvalid`. Otherwise the file is replaced at once, keeping its mode, and the config is loaded again.
 - A file given with `config.WithFile` has to exist, as for `config.Load`, unless the option `config.OptionalFile` is given: then `config.Load` and the storage go on without it, and the first `Set` creates it with its directory (mode `0700`; the file `0600`). Use it for an app's own settings file before the first change.
-- If the search finds no file, the storage starts with the defaults and the first `Set` creates the first default file, with mode `0600`: the config name (`config.WithName`, default `config`) with the first extension (`config.WithExtension` or `config.WithExtensions`, default `.json`), in the first search directory that exists (see `config.ConfigPaths`). `Path()` is empty until then; `DefaultPath()` names that file, or is empty if there is no directory to create it in.
+- If the search finds no file, the storage starts with the defaults and the first `Set` creates the first default file, with mode `0600`: the config name (`config.WithName`, default `config`) with the first YAML extension of `config.WithExtension` or `config.WithExtensions`, or their first one if none is YAML (default `.yaml`), in the first search directory that exists (see `config.ConfigPaths`): the app folder if it exists, else usually the home directory. `Path()` is empty until then; `DefaultPath()` names that file, or is empty if there is no directory to create it in.
 - `Change(ctx, cfg, fields...)` writes the given fields of `cfg` with one write, validated together, so a state between them may fail the config (a certificate set before its key, say). A field `cfg` doesn't have, such as a removed map entry, is removed from the file. Without fields, nothing is written. If the config fails with the changes, nothing is written. `Config()` returns a copy, so change that and pass it in:
 
   ```go

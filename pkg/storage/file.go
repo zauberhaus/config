@@ -62,8 +62,8 @@ type FileStorage[P ~*T, T any] interface {
 
 	// DefaultPath is the config file the first change creates when there
 	// is none: the config name (config.WithName, "config") with the first
-	// extension in the first search directory that exists; "" if there is
-	// no such directory.
+	// YAML extension (or else the first one) in the first search directory
+	// that exists; "" if there is no such directory.
 	DefaultPath() string
 }
 
@@ -174,7 +174,6 @@ func (s *fileStorage[P, T]) Load(ctx context.Context) error {
 }
 
 // load loads the config, holding wmu.
-
 func (s *fileStorage[P, T]) load(ctx context.Context) error {
 	cfg, file, err := config.Load[P](config.WithOptions(s.options), config.WithContext(ctx))
 	if err != nil {
@@ -479,9 +478,16 @@ func (s *fileStorage[P, T]) defaultFile() (string, types.FileType, error) {
 		name = "config"
 	}
 
-	ext := types.Extensions[0]
-	if len(s.options.Extensions) > 0 {
-		ext = s.options.Extensions[0]
+	// a new file is YAML, which keeps the comments a user adds, if an
+	// extension allows it, else of the first extension
+	exts := s.options.Extensions
+	if len(exts) == 0 {
+		exts = types.Extensions
+	}
+
+	ext := exts[0]
+	if i := slices.IndexFunc(exts, func(e types.Extension) bool { return e.FileType == types.YAML }); i >= 0 {
+		ext = exts[i]
 	}
 
 	dirs, err := config.ConfigPaths(s.options)
@@ -500,7 +506,7 @@ func (s *fileStorage[P, T]) defaultFile() (string, types.FileType, error) {
 
 // checkWritable fails if the change touches a field tagged readonly:"true"
 // (except to add or remove it) or storage:"-".
-func checkWritable[P ~*T, T any](before, after P, keys ...string) error {
+func checkWritable[P ~*T, T any](before P, after P, keys ...string) error {
 	t := reflect.TypeFor[T]()
 	readonly, unstored := index.HasReadonly(t), index.HasUnstored(t)
 	if !readonly && !unstored {
@@ -625,14 +631,15 @@ type editor struct {
 // edit applies the change from before to after at path, recursing into
 // mappings. keepEmpty keeps empty values (map entries, whose key is a
 // setting). It reports whether something was removed.
-func (e *editor) edit(before, after *yaml.Node, path []string, t reflect.Type, keepEmpty bool) bool {
+func (e *editor) edit(before *yaml.Node, after *yaml.Node, path []string, t reflect.Type, keepEmpty bool) bool {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
 
 	// a new mapping, with omitEmpty: its empty values are left out like
 	// those of a changed one
-	if before == nil && after != nil && after.Kind == yaml.MappingNode && e.omitEmpty && !e.remove && !marshalsItself(t) {
+	newMapping := before == nil && after != nil && after.Kind == yaml.MappingNode
+	if newMapping && e.omitEmpty && !e.remove && !marshalsItself(t) {
 		before = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 		e.edit(before, after, path, t, keepEmpty)
 
@@ -644,7 +651,8 @@ func (e *editor) edit(before, after *yaml.Node, path []string, t reflect.Type, k
 		return false
 	}
 
-	if before != nil && after != nil && before.Kind == yaml.MappingNode && after.Kind == yaml.MappingNode && !marshalsItself(t) {
+	bothMappings := before != nil && after != nil && before.Kind == yaml.MappingNode && after.Kind == yaml.MappingNode
+	if bothMappings && !marshalsItself(t) {
 		var (
 			fields  map[string]reflect.Type
 			removed bool
@@ -946,7 +954,7 @@ func removeAt(m *yaml.Node, path []string) {
 }
 
 // sameNode reports whether a and b hold the same value.
-func sameNode(a, b *yaml.Node) bool {
+func sameNode(a *yaml.Node, b *yaml.Node) bool {
 	if a.Kind != b.Kind || len(a.Content) != len(b.Content) {
 		return false
 	}

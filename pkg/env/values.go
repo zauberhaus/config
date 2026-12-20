@@ -51,7 +51,7 @@ func Values[T any](value T, options ...Option) ([]EnvVar, error) {
 		}
 	}
 
-	slices.SortFunc(keys, func(a, b string) int {
+	slices.SortFunc(keys, func(a string, b string) int {
 		return strings.Compare(o.Index[a].Path, o.Index[b].Path)
 	})
 
@@ -97,7 +97,7 @@ func Values[T any](value T, options ...Option) ([]EnvVar, error) {
 // placeholders replaces each [] in the index key k with [NAME] for the
 // items of a map or [N] for those of a list, and in its setting with .NAME
 // or [N].
-func placeholders(idx index.Index, k, setting string) (string, string) {
+func placeholders(idx index.Index, k string, setting string) (string, string) {
 	var name, set strings.Builder
 
 	for pos := 0; ; {

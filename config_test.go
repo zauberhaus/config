@@ -38,7 +38,7 @@ func TestLoad(t *testing.T) {
 	// --- Setup: Create temporary config files and directories ---
 	tempDir := t.TempDir()
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir) // Mock home index
+	t.Setenv("HOME", homeDir) // a temporary home directory
 
 	// JSON config file
 	jsonContent := `{"host": "json.host.com", "port": 9090, "sub": {"name": "json-sub"}}`
@@ -98,9 +98,8 @@ sub:
 		assert.Equal(t, "json-sub", cfg.Sub.Name)
 	})
 
-	t.Run("load from yaml file in home index", func(t *testing.T) {
-		// Change to a index with no config file to ensure home dir is used
-		require.NoError(t, os.Chdir(t.TempDir()))
+	t.Run("load from yaml file in home directory", func(t *testing.T) {
+		chdir(t, t.TempDir())
 
 		cfg, f, err := config.Load[*TestLoadConfig](config.WithName("my-app"), config.WithExtension(".yaml", types.YAML))
 		require.NoError(t, err)
