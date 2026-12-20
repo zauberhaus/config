@@ -3,8 +3,6 @@
 // Zauberhaus licenses this file to you under the Apache 2.0 License.
 // See the LICENSE file in the project root for more information.
 
-// cspell:words maxconns
-
 package flags_test
 
 import (
@@ -676,7 +674,7 @@ func TestFromCommand(t *testing.T) {
 		flag := func(name string) *flags.Flag {
 			f, ok := got[name]
 			require.True(t, ok, "flag for %s not bound", name)
-			return &f
+			return f
 		}
 
 		// the keys are field paths: lower-cased field names, as lookup.Set expects them
@@ -1021,4 +1019,41 @@ func TestSetFlags_WithCallback(t *testing.T) {
 
 	// only the flags given, in the order of their paths
 	assert.Equal(t, [][2]string{{"host", "host"}, {"sub.name", "name"}}, reported)
+}
+
+func TestFlags_Flag(t *testing.T) {
+	fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
+	fs.String("config", "", "")
+	fs.Int("port", 0, "")
+	fs.StringSlice("tags", nil, "")
+	fs.Var(new(customValue), "custom", "")
+
+	fl := flags.NewFlagList(nil)
+	require.NoError(t, fl.BindFlag(fs, "Config", fs.Lookup("config")))
+	require.NoError(t, fl.BindFlag(fs, "Port", fs.Lookup("port")))
+	require.NoError(t, fl.BindFlag(fs, "Tags", fs.Lookup("tags")))
+	require.NoError(t, fl.BindFlag(fs, "Custom", fs.Lookup("custom")))
+
+	// by the lower-case target, not the flag name
+	for target, want := range map[string]flags.FlagType{
+		"config": flags.String,
+		"port":   flags.Int,
+		"tags":   flags.StringSlice,
+		"custom": flags.FlagType("customValue"),
+	} {
+		f := fl.Flag(target)
+		require.NotNil(t, f, target)
+		assert.Equal(t, want, f.Type(), target)
+	}
+
+	assert.Nil(t, fl.Flag("Config"), "keys are lower case")
+	assert.Nil(t, fl.Flag("missing"))
+	assert.Same(t, fl.Flags()["port"], fl.Flag("port"))
+
+	f := fl.Flag("config")
+	assert.False(t, f.Changed())
+
+	require.NoError(t, fs.Set("config", "app.yaml"))
+	assert.True(t, f.Changed(), "the flag reflects later changes")
+	assert.Equal(t, "app.yaml", f.Value())
 }

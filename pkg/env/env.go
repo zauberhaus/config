@@ -49,6 +49,10 @@ func Set[T any](value T, options ...Option) (T, error) {
 	names := make(map[string]string)
 
 	for e := range environ(o.Prefix) {
+		if slices.Contains(o.Ignore, e.Name) {
+			continue
+		}
+
 		key, ok := o.Index.Find(e.Key)
 		if !ok {
 			if !o.Strict {

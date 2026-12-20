@@ -35,6 +35,32 @@ cd "$(dirname "$0")/.."
 # them.
 PACKAGES=(./... tool)
 
+# HOLD lists modules kept at the version go.mod has, e.g. because a newer
+# release breaks a module that depends on them.
+HOLD=()
+
+# held prints "<module>@<version>" for each module of HOLD in the build list,
+# for go get: a version given explicitly wins over -u.
+held() {
+    local mod version
+    # ${HOLD[@]+...}: bash 3.2 with set -u fails on an empty array
+    for mod in ${HOLD[@]+"${HOLD[@]}"}; do
+        version="$(go list -m -f '{{.Version}}' "$mod" 2>/dev/null || true)"
+        if [[ -n "$version" ]]; then
+            echo "$mod@$version"
+        fi
+    done
+}
+
+# is_held succeeds if the module is in HOLD.
+is_held() {
+    local mod
+    for mod in ${HOLD[@]+"${HOLD[@]}"}; do
+        [[ "$1" == "$mod" ]] && return 0
+    done
+    return 1
+}
+
 # modules lists every module that provides a package this project or its tools
 # build or test. The full module graph ('go list -m all') also contains modules
 # that only our dependencies' own tests need — go get never moves those, so
@@ -52,7 +78,10 @@ outdated() {
 
     # shellcheck disable=SC2086 # the module list must expand into arguments
     go list -u -m -f '{{if .Update}}{{.Path}} {{.Version}} -> {{.Update.Version}}{{end}}' $mods |
-        grep -v '^$' || true
+        grep -v '^$' |
+        while read -r mod rest; do
+            is_held "$mod" || echo "$mod $rest"
+        done || true
 }
 
 versions() {
@@ -75,7 +104,7 @@ patch_version() {
 }
 
 if [[ $CHECK -eq 1 ]]; then
-    echo "==> checking for updates"
+    echo "==> checking for updates (held: ${HOLD[*]-none})"
     updates="$(outdated)"
 
     if [[ -z "$updates" ]]; then
@@ -112,7 +141,8 @@ if [[ $PATCH -eq 1 ]]; then
     fi
 else
     echo "==> upgrading dependencies"
-    go get -u -t "${PACKAGES[@]}"
+    # shellcheck disable=SC2046 # one argument per held module
+    go get -u -t "${PACKAGES[@]}" $(held)
 fi
 
 echo "==> tidying go.mod"

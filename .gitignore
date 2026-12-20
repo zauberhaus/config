@@ -11,6 +11,9 @@ examples/cobra/cobra
 examples/pflags/pflags
 examples/env-values/env-values
 examples/config-show/config-show
+examples/file-storage/file-storage
+examples/bolt-storage/bolt-storage
+examples/bolt-storage/*.db
 
 node_modules
 package.json

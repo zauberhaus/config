@@ -344,10 +344,29 @@ func TestDefaultConfigFile(t *testing.T) {
 		assert.Empty(t, got)
 	})
 
+	t.Run("--config wins over CONFIG", func(t *testing.T) {
+		dir, _ := setup(t)
+		other := filepath.Join(t.TempDir(), "other.json")
+		t.Setenv("DEFAULT_TEST_CONFIG", other)
+
+		flagFile := writeConfig(t, "flag.yaml", "flag")
+
+		got, err := config.DefaultConfigFile(config.WithName("default-test"), config.WithPaths(dir),
+			config.WithFlags(configFlag(t, flagFile, true)))
+		require.NoError(t, err)
+		assert.Equal(t, flagFile, got)
+
+		// without the flag being set, CONFIG is used again
+		got, err = config.DefaultConfigFile(config.WithName("default-test"), config.WithPaths(dir),
+			config.WithFlags(configFlag(t, "", false)))
+		require.NoError(t, err)
+		assert.Equal(t, other, got)
+	})
+
 	t.Run("CONFIG wins over the search", func(t *testing.T) {
 		dir, _ := setup(t)
 		other := filepath.Join(t.TempDir(), "other.json")
-		t.Setenv("CONFIG", other)
+		t.Setenv("DEFAULT_TEST_CONFIG", other)
 
 		got, err := config.DefaultConfigFile(config.WithName("default-test"), config.WithPaths(dir))
 		require.NoError(t, err)
@@ -389,7 +408,7 @@ func TestConfigPaths(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("home only", func(t *testing.T) {
-		got, err := config.ConfigPaths()
+		got, err := config.ConfigPaths(nil)
 		require.NoError(t, err)
 		assert.Equal(t, []string{home}, got)
 	})
@@ -397,7 +416,9 @@ func TestConfigPaths(t *testing.T) {
 	t.Run("search order, absolute and clean", func(t *testing.T) {
 		paths := []string{"/etc/app/", "missing"}
 
-		got, err := config.ConfigPaths(config.WithPaths(paths...), config.WithWorkingDir(true))
+		opts := config.GetConfigOptions(config.WithPaths(paths...), config.WithWorkingDir(true))
+
+		got, err := config.ConfigPaths(opts)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"/etc/app", filepath.Join(cwd, "missing"), cwd, home}, got)
 		assert.Equal(t, []string{"/etc/app/", "missing"}, paths, "the options must not be changed")
@@ -406,7 +427,7 @@ func TestConfigPaths(t *testing.T) {
 	t.Run("listed with CONFIG set", func(t *testing.T) {
 		t.Setenv("CONFIG", "other.yaml")
 
-		got, err := config.ConfigPaths()
+		got, err := config.ConfigPaths(nil)
 		require.NoError(t, err)
 		assert.Equal(t, []string{home}, got)
 	})
@@ -414,7 +435,7 @@ func TestConfigPaths(t *testing.T) {
 	t.Run("no home directory", func(t *testing.T) {
 		t.Setenv("HOME", "")
 
-		got, err := config.ConfigPaths()
+		got, err := config.ConfigPaths(nil)
 		assert.ErrorContains(t, err, "get homedir failed")
 		assert.Nil(t, got)
 	})
@@ -456,7 +477,9 @@ func TestSkipPathErrors(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, file, used)
 
-		dirs, err := config.ConfigPaths(opts...)
+		options := config.GetConfigOptions(opts...)
+
+		dirs, err := config.ConfigPaths(options)
 		require.NoError(t, err)
 		assert.Equal(t, []string{filepath.Join(dir, "missing"), dir}, dirs)
 	})
@@ -481,7 +504,9 @@ func TestSkipPathErrors(t *testing.T) {
 	t.Run("no path at all", func(t *testing.T) {
 		setup(t)
 
-		dirs, err := config.ConfigPaths(config.SkipPathErrors)
+		opts := config.GetConfigOptions(config.SkipPathErrors)
+
+		dirs, err := config.ConfigPaths(opts)
 		assert.ErrorContains(t, err, "no usable config search path")
 		assert.Nil(t, dirs)
 

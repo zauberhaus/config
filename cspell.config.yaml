@@ -15,12 +15,13 @@ words:
   - creasty
   - dbhost
   - Errorf
+  - Finalizer
   - Getenv
   - gobeam
   - gocover
   - GOFILE
-  - gomock
   - GOPACKAGE
+  - gomock
   - gotest
   - gotestfmt
   - gotesttools
@@ -44,5 +45,6 @@ words:
   - unmarshal
   - unmarshalled
   - unpushed
+  - Unstored
   - verylongname
   - Zauberhaus

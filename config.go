@@ -20,7 +20,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/creasty/defaults"
+	"github.com/zauberhaus/config/pkg/defaults"
 	"github.com/zauberhaus/config/pkg/env"
 	"github.com/zauberhaus/config/pkg/errors"
 	"github.com/zauberhaus/config/pkg/flags"
@@ -32,16 +32,17 @@ import (
 )
 
 // DefaultConfigFile returns the config file Load would read with the same
-// options, without reading it: the WithFile path, else $CONFIG, else the first
-// match in the search directories. It returns "" if the search finds nothing.
-// A file named by WithFile or $CONFIG is returned even if it doesn't exist.
+// options, without reading it: the WithFile path, else the --config flag, else
+// the <NAME>_CONFIG variable, else the first match in the search directories.
+// It returns "" if the search finds nothing. A file named by WithFile,
+// --config or <NAME>_CONFIG is returned even if it doesn't exist.
 func DefaultConfigFile(options ...Option) (string, error) {
 	o := &ConfigOptions{}
 	for _, opt := range options {
 		opt.Set(o)
 	}
 
-	if _, err := resolveConfigFile(o); err != nil {
+	if _, err := o.resolveConfigFile(); err != nil {
 		return "", err
 	}
 
@@ -52,15 +53,13 @@ func DefaultConfigFile(options ...Option) (string, error) {
 // same options, as absolute paths in search order: the WithPaths directories,
 // the working directory with WithWorkingDir, and the home directory. They are
 // listed whether they exist or not. Load doesn't search them if the file is
-// given with WithFile or $CONFIG (see DefaultConfigFile).
-func ConfigPaths(options ...Option) ([]string, error) {
-	o := &ConfigOptions{}
-	for _, opt := range options {
-		opt.Set(o)
+// given with WithFile, --config or <NAME>_CONFIG (see DefaultConfigFile).
+func ConfigPaths(options *ConfigOptions) ([]string, error) {
+	if options == nil {
+		options = GetConfigOptions()
 	}
 
-	paths, _, err := searchPaths(o)
-
+	paths, _, err := options.searchPaths()
 	return paths, err
 }
 
@@ -74,7 +73,7 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 		o.ctx = context.Background()
 	}
 
-	searched, err := resolveConfigFile(o)
+	searched, err := o.resolveConfigFile()
 	if err != nil {
 		return nil, "", err
 	}
@@ -82,7 +81,7 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 	np := *new(T)
 	cfg := &np
 
-	err = defaults.Set(cfg)
+	err = defaults.Set(cfg, o.Defaults)
 	if err != nil {
 		return nil, "", err
 	}
@@ -104,7 +103,7 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 		}
 	}
 
-	if len(o.File) > 0 {
+	if len(o.File) > 0 && !(o.OptionalFile && missing(o.File)) {
 		data, err := readConfigFile(o.File, searched, o.WorldWritable)
 		if err != nil {
 			return nil, o.File, err
@@ -130,14 +129,15 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 		}
 
 		if o.Sources != nil {
-			if err := recordFile(o.Sources, o.File, data); err != nil {
+			if err := recordFile(o.Sources, reflect.TypeFor[T](), o.File, data); err != nil {
 				return nil, o.File, err
 			}
 		}
 
+		var changed []string
+
 		// set default values for struct pointer if set by config file
 		if len(optional) > 0 {
-			var changed []string
 
 			for _, v := range optional {
 				ok, err := lookup.Exists(cfg, v)
@@ -152,19 +152,9 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 
 			// set defaults and reload config file
 			if len(changed) > 0 {
-				np := *new(T)
-				tmp := &np
-
-				err = defaults.Set(tmp)
+				tmp, err := newConfig[T](o.Defaults, changed...)
 				if err != nil {
 					return nil, "", err
-				}
-
-				for _, v := range changed {
-					_, err := lookup.Create(tmp, v)
-					if err != nil {
-						return nil, "", err
-					}
 				}
 
 				switch o.FileType {
@@ -183,6 +173,14 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 				cfg = tmp
 			}
 		}
+
+		// fields with the tag storage:"-" keep their defaults
+		ref, err := newConfig[T](o.Defaults, changed...)
+		if err != nil {
+			return nil, "", err
+		}
+
+		resetUnstored(reflect.ValueOf(cfg), reflect.ValueOf(ref))
 	}
 
 	if o.Storage != nil {
@@ -193,6 +191,10 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 
 		// sorted: a list (tags) is set before its items (tags[0])
 		for _, k := range slices.Sorted(maps.Keys(all)) {
+			if index.IsUnstored(reflect.TypeFor[T](), k) {
+				continue
+			}
+
 			v, err := fit(o.Index, k, all[k])
 			if err == nil {
 				_, err = lookup.Set(&cfg, k, v, o.Hooks...)
@@ -207,7 +209,9 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 	}
 
 	if len(o.Name) > 0 {
+		// the variable of the config file doesn't set a field
 		_, err = env.Set(cfg, env.WithName(o.Name), env.WithStrict(o.Strict), env.WithIndex(o.Index), env.WithParserHooks(o.Hooks...),
+			env.WithIgnore(ConfigEnv(o.Name)),
 			env.WithCallback(func(path, name string) {
 				o.record(path, source.Source{Kind: source.Env, Name: name})
 			}))
@@ -226,7 +230,31 @@ func Load[P ~*T, T any](options ...Option) (P, string, error) {
 		}
 	}
 
+	if o.Finalizer != nil {
+		if err := o.finalize(cfg); err != nil {
+			return nil, o.File, err
+		}
+	}
+
 	return cfg, o.File, nil
+}
+
+// newConfig is a config with the defaults and the struct pointers at the
+// paths created.
+func newConfig[T any](setter defaults.Setter, created ...string) (*T, error) {
+	cfg := new(T)
+
+	if err := defaults.Set(cfg, setter); err != nil {
+		return nil, err
+	}
+
+	for _, v := range created {
+		if _, err := lookup.Create(cfg, v); err != nil {
+			return nil, err
+		}
+	}
+
+	return cfg, nil
 }
 
 // fit converts a list or mapping of a storage, as a file decodes it ([]any,
@@ -311,10 +339,75 @@ func (o *ConfigOptions) record(path string, src source.Source) {
 	}
 }
 
+// finalize applies the finalizer to cfg and, if Load records sources, records
+// it as the source of the settings it changed.
+func (o *ConfigOptions) finalize(cfg any) error {
+	if o.Sources == nil {
+		return o.Finalizer(cfg)
+	}
+
+	var before yaml.Node
+	if err := before.Encode(cfg); err != nil {
+		return err
+	}
+
+	if err := o.Finalizer(cfg); err != nil {
+		return err
+	}
+
+	var after yaml.Node
+	if err := after.Encode(cfg); err != nil {
+		return err
+	}
+
+	recordChanges(o.Sources, source.Source{Kind: source.Finalizer}, &before, &after, "")
+
+	return nil
+}
+
+// recordChanges records src as the source of the settings below key that
+// differ between the YAML nodes a, before, and b, after: the values, and
+// empty mappings and lists, that changed or are new. A list whose length
+// changed is recorded as a whole. Settings that are gone aren't recorded.
+func recordChanges(s *source.Sources, src source.Source, a, b *yaml.Node, key string) {
+	switch {
+	case b.Kind == yaml.MappingNode && len(b.Content) > 0:
+		for i := 0; i+1 < len(b.Content); i += 2 {
+			recordChanges(s, src, child(a, b.Content[i].Value), b.Content[i+1],
+				strings.TrimPrefix(key+"."+b.Content[i].Value, "."))
+		}
+	case b.Kind == yaml.SequenceNode && len(b.Content) > 0 &&
+		a != nil && a.Kind == yaml.SequenceNode && len(a.Content) == len(b.Content):
+		for i := range b.Content {
+			recordChanges(s, src, a.Content[i], b.Content[i], fmt.Sprintf("%s[%d]", key, i))
+		}
+	case key == "":
+	case a == nil || a.Kind != b.Kind || a.Tag != b.Tag || a.Value != b.Value || len(a.Content) != len(b.Content):
+		s.Set(key, src)
+	}
+}
+
+// child is the value of key in the mapping n; nil if n isn't a mapping or
+// hasn't key.
+func child(n *yaml.Node, key string) *yaml.Node {
+	if n == nil || n.Kind != yaml.MappingNode {
+		return nil
+	}
+
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == key {
+			return n.Content[i+1]
+		}
+	}
+
+	return nil
+}
+
 // recordFile records the config file as the source of each setting it has:
 // its values and empty lists. An empty mapping sets nothing below it. JSON is
-// read as YAML.
-func recordFile(s *source.Sources, file string, data []byte) error {
+// read as YAML. Settings of fields with the tag storage:"-" aren't recorded:
+// Load doesn't read them.
+func recordFile(s *source.Sources, t reflect.Type, file string, data []byte) error {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return err
@@ -339,7 +432,7 @@ func recordFile(s *source.Sources, file string, data []byte) error {
 			}
 		case n.Kind == yaml.MappingNode:
 			// {}: the settings below it aren't the file's
-		case key != "":
+		case key != "" && !index.IsUnstoredSetting(t, key):
 			s.Set(key, src)
 		}
 	}
@@ -355,7 +448,7 @@ func recordFile(s *source.Sources, file string, data []byte) error {
 // the JSON decoder doesn't check what follows the first value.
 func checkKnownFields[T any](data []byte, fileType types.FileType) error {
 	tmp := new(T)
-	if err := defaults.Set(tmp); err != nil {
+	if err := defaults.Set(tmp, nil); err != nil {
 		return err
 	}
 
@@ -400,7 +493,7 @@ func checkNoMoreDocuments(d *yaml.Decoder) error {
 // resolveConfigFile sets o.File and o.FileType. searched is true if the file
 // was found by searching a directory; it is then read without following
 // symlinks out of that directory.
-func resolveConfigFile(o *ConfigOptions) (searched bool, err error) {
+func (o *ConfigOptions) resolveConfigFile() (searched bool, err error) {
 	if o.File != "" {
 		if hasParentRef(o.File) {
 			return false, fmt.Errorf("path traversal attempt: '%s'", o.File)
@@ -410,7 +503,7 @@ func resolveConfigFile(o *ConfigOptions) (searched bool, err error) {
 		return false, err
 	}
 
-	f, ft, searched, err := findConfigFile(o)
+	f, ft, searched, err := o.findConfigFile()
 	if err != nil {
 		return false, err
 	}
@@ -421,18 +514,60 @@ func resolveConfigFile(o *ConfigOptions) (searched bool, err error) {
 	return searched, nil
 }
 
-// findConfigFile returns the config file from $CONFIG or the first matching
-// file in the search directories, and whether it was found by searching.
-func findConfigFile(o *ConfigOptions) (string, types.FileType, bool, error) {
+// ConfigEnv is the environment variable Load reads the config file from for
+// the name given with WithName: <NAME>_CONFIG in SNAKE_CASE, e.g.
+// MY_APP_CONFIG for "my-app", or CONFIG without a name. It doesn't set a
+// field of the config.
+func ConfigEnv(app string) string {
+	if app == "" {
+		return "CONFIG"
+	}
+
+	return index.SnakeCase(app + "_CONFIG")
+}
+
+// findConfigFile returns the config file from the --config flag, the
+// <NAME>_CONFIG variable (CONFIG without a name) or the first matching file
+// in the search directories, and whether it was found by searching.
+func (o *ConfigOptions) findConfigFile() (string, types.FileType, bool, error) {
 	if len(o.Extensions) == 0 {
 		o.Extensions = types.Extensions
 	}
 
-	if o.Name == "" {
-		o.Name = "config"
+	envVar := ConfigEnv(o.Name)
+
+	// the base name of the file the search looks for; o.Name stays empty, so
+	// Load doesn't use "config" as the prefix of the environment variables
+	name := o.Name
+	if name == "" {
+		name = "config"
 	}
 
-	tmp := os.Getenv("CONFIG")
+	if o.Flags != nil && len(o.Flags.Flags()) > 0 {
+		flag := o.Flags.Flag("config")
+		if flag != nil && flag.Changed() && flag.Type() == flags.String {
+			if tmp, ok := flag.Value().(string); ok && len(tmp) > 0 {
+				if hasParentRef(tmp) {
+					return "", types.UnknownFileType, false, fmt.Errorf("path traversal attempt: '%s'", tmp)
+				}
+				fp := filepath.Clean(tmp)
+
+				name, err := filepath.Abs(fp)
+				if err != nil {
+					return "", types.UnknownFileType, false, fmt.Errorf("invalid path '%s': %w", fp, err)
+				}
+
+				ft, err := GetFileType(name, o.Extensions...)
+				if err != nil || ft == types.UnknownFileType {
+					return "", types.UnknownFileType, false, fmt.Errorf("unknown file type: %s", name)
+				}
+
+				return name, ft, false, nil
+			}
+		}
+	}
+
+	tmp := os.Getenv(envVar)
 	if tmp != "" {
 		if hasParentRef(tmp) {
 			return "", types.UnknownFileType, false, fmt.Errorf("path traversal attempt: '%s'", tmp)
@@ -452,7 +587,7 @@ func findConfigFile(o *ConfigOptions) (string, types.FileType, bool, error) {
 		return name, ft, false, nil
 	}
 
-	paths, skipped, err := searchPaths(o)
+	paths, skipped, err := o.searchPaths()
 	if err != nil {
 		return "", types.UnknownFileType, false, err
 	}
@@ -481,7 +616,7 @@ func findConfigFile(o *ConfigOptions) (string, types.FileType, bool, error) {
 			}
 
 			base := strings.TrimSuffix(filename, ext)
-			if base != o.Name {
+			if base != name {
 				continue
 			}
 
@@ -508,7 +643,7 @@ func noUsablePath(errs []error) error {
 // searchPaths returns the absolute directories searched for a config file.
 // With SkipPathErrors, the errors of the directories left out are returned in
 // skipped, and err is only set if none is left.
-func searchPaths(o *ConfigOptions) (paths []string, skipped []error, err error) {
+func (o *ConfigOptions) searchPaths() (paths []string, skipped []error, err error) {
 	// skip records the error of a directory and returns nil, or returns the
 	// error if it has to be reported.
 	skip := func(err error) error {
@@ -567,6 +702,13 @@ func hasParentRef(path string) bool {
 // opened in that directory as root, so a symlink can't point outside of it.
 // The file must be a regular file and, unless worldWritable is set, must not
 // be writable by others.
+// missing is true if file doesn't exist.
+func missing(file string) bool {
+	_, err := os.Stat(file)
+
+	return std_errors.Is(err, os.ErrNotExist)
+}
+
 func readConfigFile(name string, rooted bool, worldWritable bool) ([]byte, error) {
 	var (
 		stat = os.Stat

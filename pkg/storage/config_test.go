@@ -65,7 +65,7 @@ var memValues = map[string]any{
 	"labels[team]": "core",
 }
 
-func newConfigStorage(t *testing.T, st *memStorage) storage.ConfigStorage {
+func newConfigStorage(t *testing.T, st *memStorage) storage.ConfigStorage[*fileConfig, fileConfig] {
 	t.Helper()
 
 	s, err := storage.NewConfigStorage[*fileConfig](t.Context(), st)
@@ -162,8 +162,8 @@ func TestConfigStorage_SaveLoad(t *testing.T) {
 	assert.Equal(t, expected, all)
 }
 
-// A config storage on top of a file storage: Save changes the file storage
-// in memory, its Save writes the file.
+// A config storage on top of a file storage: Save sets the values in the
+// file storage, which writes those that changed to the file.
 func TestConfigStorage_FileStorage(t *testing.T) {
 	ctx := t.Context()
 	path := write(t, "config.yaml", files["config.yaml"])
@@ -176,11 +176,10 @@ func TestConfigStorage_FileStorage(t *testing.T) {
 
 	require.NoError(t, s.Set(ctx, "port", 9000))
 	require.NoError(t, s.Save(ctx))
-	require.NoError(t, fs.Save(ctx))
 
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
-	assert.Equal(t, "host: db.example.com\nport: 9000\ntags:\n  - a\n  - b\nlabels:\n  team: core\nsecret: s\n", string(data))
+	assert.Equal(t, "host: db.example.com\ntags: [a, b]\nlabels:\n  team: core\nsecret: s\nport: 9000\n", string(data))
 }
 
 func TestNewConfigStorage_Errors(t *testing.T) {

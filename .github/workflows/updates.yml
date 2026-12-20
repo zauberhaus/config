@@ -28,6 +28,7 @@ jobs:
       with:
         go-version-file: "go.mod"
         check-latest: true
+        cache: false
 
     # The script fails when go.mod is too old. The comment is posted anyway and
     # the job fails afterwards.

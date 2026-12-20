@@ -4,7 +4,8 @@
 // See the LICENSE file in the project root for more information.
 
 // Package source records where the settings of a config come from, as Load
-// sets them: the config file, a storage, environment variables or flags.
+// sets them: the config file, a storage, environment variables, flags or the
+// finalizer.
 package source
 
 import (
@@ -17,22 +18,23 @@ import (
 type Kind string
 
 const (
-	File    Kind = "file"
-	Storage Kind = "storage"
-	Env     Kind = "env"
-	Flag    Kind = "flag"
+	File      Kind = "file"
+	Storage   Kind = "storage"
+	Env       Kind = "env"
+	Flag      Kind = "flag"
+	Finalizer Kind = "finalizer"
 )
 
 // Source is where a setting comes from.
 type Source struct {
 	Kind Kind
 	// Name is the file's path, the storage's key, the environment
-	// variable's or the flag's name.
+	// variable's or the flag's name; empty for the finalizer.
 	Name string
 }
 
-// String is the source as a note: "file", "storage", "env MY_APP_PORT" or
-// "flag --port".
+// String is the source as a note: "file", "storage", "env MY_APP_PORT",
+// "flag --port" or "finalizer".
 func (s Source) String() string {
 	switch s.Kind {
 	case Env:
@@ -68,7 +70,8 @@ func (s *Sources) Set(key string, src Source) {
 }
 
 // Get is the source of the setting key: the one recorded for it, else for
-// the nearest setting above it.
+// the nearest setting above it. false means no source set it: it has its
+// default (of a default tag or config.WithDefaults), or its zero value.
 func (s *Sources) Get(key string) (Source, bool) {
 	for k := key; ; {
 		if src, ok := s.m[k]; ok {

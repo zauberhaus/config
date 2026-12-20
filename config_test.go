@@ -132,10 +132,19 @@ sub:
 	})
 
 	t.Run("load with CONFIG env var", func(t *testing.T) {
-		t.Setenv("CONFIG", directYamlFile)
+		t.Setenv("MY_APP_CONFIG", directYamlFile)
 		cfg, f, err := config.Load[*TestLoadConfig](config.WithName("my-app"))
 		require.NoError(t, err)
 		assert.NotEmpty(t, f)
+
+		assert.Equal(t, "direct.yaml.com", cfg.Host)
+	})
+
+	t.Run("load with --config flag", func(t *testing.T) {
+		cfg, f, err := config.Load[*configFlagConfig](config.WithName("my-app"),
+			config.WithFlags(configFlag(t, directYamlFile, true)))
+		require.NoError(t, err)
+		assert.Equal(t, directYamlFile, f)
 
 		assert.Equal(t, "direct.yaml.com", cfg.Host)
 	})
@@ -325,12 +334,25 @@ sub:
 		err := os.WriteFile(invalidFile, []byte(`{"host": "bad",`), 0644)
 		require.NoError(t, err)
 
-		t.Setenv("CONFIG", invalidFile)
+		t.Setenv("INVALID_CONFIG", invalidFile)
 		_, f, err := config.Load[*TestLoadConfig](config.WithName("invalid"))
-		assert.Error(t, err)
-		assert.NotEmpty(t, f)
+		if assert.Error(t, err) {
+			assert.Equal(t, invalidFile, f)
+			assert.Contains(t, err.Error(), "unexpected end of JSON input")
+		}
+	})
 
-		assert.Contains(t, err.Error(), "unexpected end of JSON input")
+	t.Run("error on invalid file content from --config", func(t *testing.T) {
+		invalidFile := filepath.Join(tempDir, "invalid.json")
+		err := os.WriteFile(invalidFile, []byte(`{"host": "bad",`), 0644)
+		require.NoError(t, err)
+
+		_, f, err := config.Load[*configFlagConfig](config.WithName("invalid"),
+			config.WithFlags(configFlag(t, invalidFile, true)))
+		if assert.Error(t, err) {
+			assert.Equal(t, invalidFile, f)
+			assert.Contains(t, err.Error(), "unexpected end of JSON input")
+		}
 	})
 
 	t.Run("error on unknown file type from CONFIG", func(t *testing.T) {
@@ -338,11 +360,25 @@ sub:
 		err := os.WriteFile(unknownFile, []byte(`host=somehost`), 0644)
 		require.NoError(t, err)
 
-		t.Setenv("CONFIG", unknownFile)
+		t.Setenv("MY_APP_CONFIG", unknownFile)
 		_, f, err := config.Load[*TestLoadConfig](config.WithName("my-app"))
-		assert.Error(t, err)
-		assert.Empty(t, f)
-		assert.Contains(t, err.Error(), "unknown file type")
+		if assert.Error(t, err) {
+			assert.Empty(t, f)
+			assert.Contains(t, err.Error(), "unknown file type")
+		}
+	})
+
+	t.Run("error on unknown file type from --config", func(t *testing.T) {
+		unknownFile := filepath.Join(tempDir, "config.txt")
+		err := os.WriteFile(unknownFile, []byte(`host=somehost`), 0644)
+		require.NoError(t, err)
+
+		_, f, err := config.Load[*configFlagConfig](config.WithName("my-app"),
+			config.WithFlags(configFlag(t, unknownFile, true)))
+		if assert.Error(t, err) {
+			assert.Empty(t, f)
+			assert.Contains(t, err.Error(), "unknown file type")
+		}
 	})
 
 	t.Run("error on unknown file type from WithFile", func(t *testing.T) {
@@ -359,6 +395,13 @@ sub:
 	t.Run("error with CONFIG env var as index", func(t *testing.T) {
 		t.Setenv("CONFIG", tempDir)
 		_, f, err := config.Load[*TestLoadConfig]()
+		assert.Error(t, err)
+		assert.Empty(t, f)
+		assert.Contains(t, err.Error(), "unknown file type")
+	})
+
+	t.Run("error with --config flag as index", func(t *testing.T) {
+		_, f, err := config.Load[*configFlagConfig](config.WithFlags(configFlag(t, tempDir, true)))
 		assert.Error(t, err)
 		assert.Empty(t, f)
 		assert.Contains(t, err.Error(), "unknown file type")
@@ -445,6 +488,14 @@ sub:
 		assert.True(t, os.IsNotExist(err))
 	})
 
+	t.Run("error when --config file does not exist", func(t *testing.T) {
+		missing := filepath.Join(tempDir, "non-existent.json")
+		_, f, err := config.Load[*configFlagConfig](config.WithFlags(configFlag(t, missing, true)))
+		assert.Error(t, err)
+		assert.True(t, os.IsNotExist(err))
+		assert.Equal(t, missing, f)
+	})
+
 	t.Run("error on path traversal attempt", func(t *testing.T) {
 		_, _, err := config.Load[*TestLoadConfig](config.WithFile("../config.go"))
 		assert.Error(t, err)
@@ -454,6 +505,12 @@ sub:
 	t.Run("error on path traversal attempt via env", func(t *testing.T) {
 		t.Setenv("CONFIG", "../config.go")
 		_, _, err := config.Load[*TestLoadConfig]()
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), "path traversal attempt")
+	})
+
+	t.Run("error on path traversal attempt via --config", func(t *testing.T) {
+		_, _, err := config.Load[*configFlagConfig](config.WithFlags(configFlag(t, "../config.go", true)))
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "path traversal attempt")
 	})

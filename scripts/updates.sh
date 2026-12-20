@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Print a markdown report of the available updates: a newer Go release, how
-# old the dependencies in go.mod are, and the dependencies that have a newer
-# version. Exits with 1 when go.mod was last changed more than FAIL_LIMIT days
-# ago.
+# old the dependencies in go.mod are, and the dependencies of the code, its
+# tests and the tools in go.mod's tool block that have a newer version. Exits
+# with 1 when go.mod was last changed more than FAIL_LIMIT days ago.
 #
 # Requires go, git, curl and jq.
 # cspell:words genproto
@@ -73,7 +73,20 @@ fi
 # (without -test) or builds and tests (with -test). The full module graph also
 # holds modules only our dependencies' tests need, which go get never moves.
 modules() {
-    go list -deps "$@" -f '{{with .Module}}{{.Path}}{{end}}' ./... | sort -u | grep -v '^$' | grep -Ev "$IGNORE" || true
+    deps "$@" ./...
+}
+
+# tool_modules prints the modules that provide a package the tools of the tool
+# block in go.mod build. Most indirect requirements in go.mod are theirs, and
+# upgrade.sh upgrades them too.
+tool_modules() {
+    deps -test tool
+}
+
+# deps prints the modules of the packages and their dependencies, without the
+# ignored ones: go list -deps with the flags and patterns.
+deps() {
+    go list -deps -f '{{with .Module}}{{.Path}}{{end}}' "$@" | sort -u | grep -v '^$' | grep -Ev "$IGNORE" || true
 }
 
 # table prints the markdown table rows of the modules that have a newer version.
@@ -96,8 +109,11 @@ add_table() {
 CODE_MODULES="$(modules)"
 # modules only the tests import: in the test list, but not in the code list
 TEST_MODULES="$(comm -13 <(echo "$CODE_MODULES") <(modules -test))"
+# modules only the tools need: in the tool list, but in neither of the others
+TOOL_MODULES="$(comm -13 <(modules -test) <(tool_modules))"
 
 add_table "Dependencies" "$(table "$CODE_MODULES")"
 add_table "Test dependencies" "$(table "$TEST_MODULES")"
+add_table "Tool dependencies" "$(table "$TOOL_MODULES")"
 
 printf '%s\n' "$RESULT"

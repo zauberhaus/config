@@ -563,3 +563,54 @@ func TestSetEnv_WithCallbackSkipsFailed(t *testing.T) {
 	require.Error(t, err)
 	assert.False(t, called)
 }
+
+func TestSetEnv_WithIgnore(t *testing.T) {
+	type cfg struct {
+		Config int
+		Host   string
+	}
+
+	t.Setenv("APP_CONFIG", "/etc/app.yaml")
+	t.Setenv("APP_HOST", "h")
+	t.Setenv("APP_EXTRA", "x")
+
+	t.Run("ignored variable doesn't set its field", func(t *testing.T) {
+		var c cfg
+		_, err := env.Set(&c, env.WithName("app"), env.WithIgnore("APP_CONFIG"))
+		require.NoError(t, err)
+		assert.Equal(t, cfg{Host: "h"}, c)
+	})
+
+	t.Run("without it the value is parsed into the field", func(t *testing.T) {
+		var c cfg
+		_, err := env.Set(&c, env.WithName("app"))
+		assert.Error(t, err)
+	})
+
+	t.Run("strict mode accepts an ignored variable", func(t *testing.T) {
+		type noField struct {
+			Host string
+		}
+
+		var c noField
+		_, err := env.Set(&c, env.WithName("app"), env.Strict, env.WithIgnore("APP_CONFIG", "APP_EXTRA"))
+		require.NoError(t, err)
+		assert.Equal(t, "h", c.Host)
+
+		_, err = env.Set(&c, env.WithName("app"), env.Strict, env.WithIgnore("APP_CONFIG"))
+		assert.Error(t, err, "APP_EXTRA isn't ignored")
+	})
+
+	t.Run("full names, prefix included", func(t *testing.T) {
+		var c cfg
+		_, err := env.Set(&c, env.WithName("app"), env.WithIgnore("CONFIG"))
+		assert.Error(t, err)
+	})
+
+	t.Run("names add up", func(t *testing.T) {
+		var c cfg
+		_, err := env.Set(&c, env.WithName("app"), env.WithIgnore("APP_HOST"), env.WithIgnore("APP_CONFIG"))
+		require.NoError(t, err)
+		assert.Equal(t, cfg{}, c)
+	})
+}

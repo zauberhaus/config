@@ -8,6 +8,7 @@ package config
 import (
 	"context"
 
+	"github.com/zauberhaus/config/pkg/defaults"
 	"github.com/zauberhaus/config/pkg/flags"
 	"github.com/zauberhaus/config/pkg/index"
 	"github.com/zauberhaus/config/pkg/source"
@@ -23,12 +24,17 @@ type ConfigOptions struct {
 	Paths      []string
 	Strict     bool
 	StrictFile bool
-	Index      index.Index
-	Flags      *flags.Flags
-	Extensions []types.Extension
-	Replacer   map[string]string
-	Hooks      []lookup.ParserHook
-	Sources    *source.Sources
+	OmitEmpty  bool
+	// OptionalFile: see the option OptionalFile.
+	OptionalFile bool
+	Index        index.Index
+	Flags        *flags.Flags
+	Extensions   []types.Extension
+	Replacer     map[string]string
+	Hooks        []lookup.ParserHook
+	Sources      *source.Sources
+	Defaults     defaults.Setter
+	Finalizer    defaults.Setter
 
 	WorkingDir     bool
 	WorldWritable  bool
@@ -47,6 +53,21 @@ func (f optionFunc) Set(o *ConfigOptions) {
 	f(o)
 }
 
+func GetConfigOptions(options ...Option) *ConfigOptions {
+	o := &ConfigOptions{}
+
+	err := defaults.Set(o)
+	if err != nil {
+		panic(err)
+	}
+
+	for _, opt := range options {
+		opt.Set(o)
+	}
+
+	return o
+}
+
 // WithParserHooks parses the values of the storage, the environment and the
 // flags into types the parser doesn't know, such as an interface type. It
 // adds to the hooks of an earlier WithParserHooks.
@@ -57,7 +78,7 @@ func WithParserHooks(hooks ...lookup.ParserHook) Option {
 }
 
 // WithFile sets the config file to load and disables the search for one,
-// including $CONFIG. The type is taken from the extension (.json, .yaml or
+// including the --config flag and the <NAME>_CONFIG variable. The type is taken from the extension (.json, .yaml or
 // .yml) and a path with a ".." element is rejected.
 func WithFile(val string) Option {
 	return optionFunc(func(o *ConfigOptions) {
@@ -118,8 +139,8 @@ func WithFlags(val *flags.Flags) Option {
 	})
 }
 
-// WithExtension restricts the config file search, including $CONFIG, to a
-// single extension and file type. It replaces any earlier extension options
+// WithExtension restricts the config file search, including the --config
+// flag and the <NAME>_CONFIG variable, to a single extension and file type. It replaces any earlier extension options
 // but doesn't affect a file given with WithFile.
 func WithExtension(ext string, fileType types.FileType) Option {
 	return optionFunc(func(o *ConfigOptions) {
@@ -133,7 +154,8 @@ func WithExtension(ext string, fileType types.FileType) Option {
 }
 
 // WithExtensions sets the extensions and file types accepted by the config
-// file search, including $CONFIG. It replaces any earlier extension options
+// file search, including the --config flag and the <NAME>_CONFIG variable. It
+// replaces any earlier extension options
 // but doesn't affect a file given with WithFile.
 func WithExtensions(val []types.Extension) Option {
 	return optionFunc(func(o *ConfigOptions) {
@@ -181,11 +203,27 @@ var StrictFile Option = optionFunc(func(o *ConfigOptions) {
 	o.StrictFile = true
 })
 
+// OmitEmpty makes Set of the file storage leave an empty value out of the
+// file if its default is empty too. An empty value over a non-empty default
+// is written; Delete resets a setting to its default.
+var OmitEmpty Option = optionFunc(func(o *ConfigOptions) {
+	o.OmitEmpty = true
+})
+
+// OptionalFile lets the file given with WithFile be missing: Load then
+// gives the config without it (the defaults and the other sources), and
+// the first Set of the file storage creates it, with its directory (mode
+// 0700). Such a file is a config to be, as an app's own settings file before
+// the first change.
+var OptionalFile Option = optionFunc(func(o *ConfigOptions) {
+	o.OptionalFile = true
+})
+
 // SkipPathErrors skips search directories that can't be used, such as the
 // home directory if $HOME isn't set, instead of failing. Load then only fails
 // if none of the directories can be read. Without it, directories that can't
 // be read are ignored too, even if that is all of them. It doesn't affect a
-// file given with WithFile or $CONFIG, nor the checks on a file that is found.
+// file given with WithFile, --config or <NAME>_CONFIG, nor the checks on a file that is found.
 var SkipPathErrors Option = optionFunc(func(o *ConfigOptions) {
 	o.SkipPathErrors = true
 })
@@ -197,5 +235,35 @@ var SkipPathErrors Option = optionFunc(func(o *ConfigOptions) {
 func WithSources(s *source.Sources) Option {
 	return optionFunc(func(o *ConfigOptions) {
 		o.Sources = s
+	})
+}
+
+// WithDefaults sets defaults that a default tag can't express: s gets the
+// pointer to the config after its default tags are applied, before the config
+// file, storages, environment variables and flags. Load can call s more than
+// once, each time on a new config, so it must not have side effects.
+func WithDefaults(s defaults.Setter) Option {
+	return optionFunc(func(o *ConfigOptions) {
+		o.Defaults = s
+	})
+}
+
+// WithFinalizer sets s to run once on the loaded config, after the config
+// file, storages, environment variables and flags are applied: to derive
+// settings from the final values or to validate them. An error s returns is
+// returned by Load.
+func WithFinalizer(s defaults.Setter) Option {
+	return optionFunc(func(o *ConfigOptions) {
+		o.Finalizer = s
+	})
+}
+
+func WithOptions(s *ConfigOptions) Option {
+	return optionFunc(func(o *ConfigOptions) {
+		if s == nil {
+			return
+		}
+
+		*o = *s
 	})
 }

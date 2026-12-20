@@ -1,0 +1,7 @@
+# Settings of my-app
+
+# shown in the title
+name: demo
+tags: [a, b] # labels
+users:
+  alice: admin
