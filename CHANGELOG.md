@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.9.0](https://github.com/zauberhaus/config/compare/v1.8.0...v1.9.0) (2026-12-20)
+
+
+### Features
+
+* add finalizer function ([43e296d](https://github.com/zauberhaus/config/commit/43e296d23e191158c051af1449384e6b6f2976bb))
+* add support for dynamic defaults ([2277002](https://github.com/zauberhaus/config/commit/2277002a563fd4e5470170dce29b094aeb9d6f56))
+* readonly tag ([48406ae](https://github.com/zauberhaus/config/commit/48406ae4e974f0c1b9cfd51a491ea0ae5bb1a25c))
+
+
+### Bug Fixes
+
+* add more tests and fix bugs ([4728ef0](https://github.com/zauberhaus/config/commit/4728ef044ff068e2cd4bc51616335ca96ac0455e))
+* add support for --config flag ([a5286cc](https://github.com/zauberhaus/config/commit/a5286cc21f98aaf31d91d74b9ade013e81d1ccf8))
+
 ## [1.8.0](https://github.com/zauberhaus/config/compare/v1.7.0...v1.8.0) (2026-12-14)
 
 
