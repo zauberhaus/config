@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.9.1](https://github.com/zauberhaus/config/compare/v1.9.0...v1.9.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* add user config folder to search list ([4bee87a](https://github.com/zauberhaus/config/commit/4bee87a30255eda1f5e090b9448d691fcd65d359))
+
 ## [1.9.0](https://github.com/zauberhaus/config/compare/v1.8.0...v1.9.0) (2026-12-20)
 
 
