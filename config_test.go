@@ -547,11 +547,12 @@ sub:
 
 	t.Run("error on index creation failure", func(t *testing.T) {
 		type InvalidConfig struct {
-			Nested []struct{ Name string } `env:"-"`
+			A string `flag:"x"`
+			B string `flag:"x"`
 		}
 		_, _, err := config.Load[*InvalidConfig]()
 		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "can't skip slice")
+		assert.Contains(t, err.Error(), "is used by")
 	})
 }
 

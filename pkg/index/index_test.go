@@ -195,19 +195,15 @@ func TestIndex_Helpers(t *testing.T) {
 }
 
 func TestNewIndex_Error(t *testing.T) {
-	t.Run("error on skipping nested struct in slice", func(t *testing.T) {
-		type Top struct {
-			Nested []struct {
-				Name string
-			} `env:"-"`
-		}
+	t.Run("error on a flag of two fields", func(t *testing.T) {
 		type InvalidConfig struct {
-			Top
+			A string `flag:"x"`
+			B string `flag:"x"`
 		}
 
 		_, err := index.New[InvalidConfig](map[string]string{})
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "can't skip slice, array or map: top.nested")
+		assert.Contains(t, err.Error(), `flag "x" is used by a and b`)
 	})
 }
 
@@ -303,9 +299,25 @@ func TestIndex_Replacer(t *testing.T) {
 	assert.False(t, idx.Exists("FOO_BAR"))
 }
 
-func TestIndex_SkipSliceError(t *testing.T) {
+// TestIndex_SkipList: a list or map with env:"-" has no environment
+// variables, its items neither; it stays in the index for flags and files.
+func TestIndex_SkipList(t *testing.T) {
 	type item struct {
 		Name string
+	}
+
+	noEnv := func(t *testing.T, idx index.Index, paths ...string) {
+		t.Helper()
+		byPath := map[string]index.Item{}
+		for _, it := range idx {
+			byPath[it.Path] = it
+		}
+		for _, p := range paths {
+			it, ok := byPath[p]
+			if assert.True(t, ok, "%s not in the index:\n%s", p, idx) {
+				assert.True(t, it.NoEnv, p)
+			}
+		}
 	}
 
 	t.Run("skipped slice of structs", func(t *testing.T) {
@@ -313,9 +325,11 @@ func TestIndex_SkipSliceError(t *testing.T) {
 			Items []item `env:"-"`
 		}
 
-		_, err := index.New[cfg](nil)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "can't skip slice, array or map: items")
+		idx, err := index.New[cfg](nil)
+		require.NoError(t, err)
+		noEnv(t, idx, "items", "items[].name")
+		_, ok := idx.Find("ITEMS[0]_NAME")
+		assert.False(t, ok)
 	})
 
 	t.Run("skipped map of structs", func(t *testing.T) {
@@ -323,51 +337,47 @@ func TestIndex_SkipSliceError(t *testing.T) {
 			Items map[string]item `env:"-"`
 		}
 
-		_, err := index.New[cfg](nil)
-		assert.Error(t, err)
+		idx, err := index.New[cfg](nil)
+		require.NoError(t, err)
+		noEnv(t, idx, "items", "items[].name")
 	})
 
-	t.Run("skipped slice of scalars is fine", func(t *testing.T) {
+	t.Run("skipped slice of scalars", func(t *testing.T) {
 		type cfg struct {
 			Items []string `env:"-"`
 		}
 
 		idx, err := index.New[cfg](nil)
 		require.NoError(t, err)
-		assert.Empty(t, idx)
+		noEnv(t, idx, "items", "items[]")
 	})
 
-	t.Run("error in a nested struct", func(t *testing.T) {
+	t.Run("in a nested struct", func(t *testing.T) {
 		type cfg struct {
 			Inner struct {
 				Items []item `env:"-"`
 			}
 		}
 
-		_, err := index.New[cfg](nil)
-		assert.Error(t, err)
+		idx, err := index.New[cfg](nil)
+		require.NoError(t, err)
+		noEnv(t, idx, "inner.items", "inner.items[].name")
+		_, ok := idx.Find("INNER")
+		assert.True(t, ok)
 	})
 
-	t.Run("error in a skipped slice of structs", func(t *testing.T) {
-		type cfg struct {
-			List []struct {
-				Items []item `env:"-"`
-			} `env:"-"`
-		}
-
-		_, err := index.New[cfg](nil)
-		assert.Error(t, err)
-	})
-
-	t.Run("error in the elements of a slice", func(t *testing.T) {
+	t.Run("in the elements of a slice", func(t *testing.T) {
 		type cfg struct {
 			List []struct {
 				Items []item `env:"-"`
 			}
 		}
 
-		_, err := index.New[cfg](nil)
-		assert.Error(t, err)
+		idx, err := index.New[cfg](nil)
+		require.NoError(t, err)
+		noEnv(t, idx, "list[].items", "list[].items[].name")
+		_, ok := idx.Find("LIST")
+		assert.True(t, ok)
 	})
 }
 

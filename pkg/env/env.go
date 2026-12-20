@@ -26,8 +26,10 @@ func List[T any](value T, options ...Option) (map[string]string, error) {
 
 	m := make(map[string]string)
 
-	for k := range o.Index {
-		m[o.Prefix+k] = ""
+	for k, it := range o.Index {
+		if !it.NoEnv {
+			m[o.Prefix+k] = ""
+		}
 	}
 
 	for e := range environ(o.Prefix) {
