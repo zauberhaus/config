@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.9.2](https://github.com/zauberhaus/config/compare/v1.9.1...v1.9.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* list error with env tag "-" ([8803b38](https://github.com/zauberhaus/config/commit/8803b388b4567ebe9074e09b46af03ee6a2c34c4))
+
 ## [1.9.1](https://github.com/zauberhaus/config/compare/v1.9.0...v1.9.1) (2026-12-20)
 
 
