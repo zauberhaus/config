@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.9.3](https://github.com/zauberhaus/config/compare/v1.9.2...v1.9.3) (2026-12-21)
+
+
+### Bug Fixes
+
+* mask secrets automatically ([5d17a0c](https://github.com/zauberhaus/config/commit/5d17a0c00b91e0cbcbd070da29c4dda9b4f47890))
+
 ## [1.9.2](https://github.com/zauberhaus/config/compare/v1.9.1...v1.9.2) (2026-12-20)
 
 
