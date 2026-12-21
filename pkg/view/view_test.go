@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zauberhaus/config/pkg/source"
 	"github.com/zauberhaus/config/pkg/view"
+	"github.com/zauberhaus/secrets"
 )
 
 type sink struct {
@@ -299,4 +300,38 @@ nothing: ""
 	require.NoError(t, err)
 	assert.Equal(t, data, again)
 	assert.Equal(t, "none", settings(v)["empty"].Note)
+}
+
+// Secrets show masked, in YAML and in Settings; empty ones show empty.
+func TestView_Secrets(t *testing.T) {
+	type config struct {
+		Plain   secrets.Secret[string]         `yaml:"plain"`
+		Guarded *secrets.GuardedSecret[string] `yaml:"guarded"`
+		Bytes   secrets.Secret[[]byte]         `yaml:"bytes"`
+		Str     secrets.StringSecret           `yaml:"str"`
+		List    []secrets.Secret[string]       `yaml:"list"`
+		Empty   secrets.PlainSecret[string]    `yaml:"empty"`
+	}
+
+	v, err := view.New(&config{
+		Plain:   secrets.NewSecret("p"),
+		Guarded: secrets.NewGuardedSecret("g"),
+		Bytes:   secrets.NewEncryptedSecret([]byte("b")),
+		Str:     *secrets.NewStringSecret("s").(*secrets.StringSecret),
+		List:    []secrets.Secret[string]{secrets.NewSecret("l")},
+	})
+	require.NoError(t, err)
+
+	y, err := v.YAML()
+	require.NoError(t, err)
+	assert.Equal(t, "plain: '*****'\nguarded: '*****'\nbytes: '*****'\nstr: '*****'\nlist:\n  - '*****'\nempty: \"\"\n", string(y))
+
+	assert.Equal(t, []view.Setting{
+		{Key: "plain", Value: "*****"},
+		{Key: "guarded", Value: "*****"},
+		{Key: "bytes", Value: "*****"},
+		{Key: "str", Value: "*****"},
+		{Key: "list[0]", Value: "*****"},
+		{Key: "empty"},
+	}, v.Settings())
 }

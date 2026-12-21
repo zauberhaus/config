@@ -32,10 +32,15 @@ type EnvVar struct {
 	Set   bool
 }
 
+// Masked is what Values shows for the value of a secret.
+const Masked = "*****"
+
 // Values are the environment variables that set the fields of T, ordered by
 // the paths of the fields, with the values of those that are set. It takes
 // the options of Set, so it finds the variables Set would apply, and
-// WithMask to hide values. Variables that set a whole struct, or a whole list
+// WithMask to hide values. Values of secrets, such as those of
+// github.com/zauberhaus/secrets, and lists and maps of them, are always
+// shown as Masked. Variables that set a whole struct, or a whole list
 // or map of structs, are left out: Set can't parse them.
 func Values[T any](value T, options ...Option) ([]EnvVar, error) {
 	o, err := newOptions[T](options)
@@ -75,7 +80,10 @@ func Values[T any](value T, options ...Option) ([]EnvVar, error) {
 		ev := &out[i]
 
 		v := e.Value
-		if o.Mask != nil {
+		switch {
+		case v != "" && isSecret(o.Index[k].Type):
+			v = Masked
+		case o.Mask != nil:
 			v = o.Mask(ev.Setting, v)
 		}
 
@@ -175,7 +183,28 @@ func inText(idx index.Index, k string) bool {
 	return false
 }
 
-var textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
+var (
+	textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
+	secretMarshaler = reflect.TypeFor[interface{ MarshalSecret() ([]byte, error) }]()
+)
+
+// isSecret says whether values of t are secrets, or lists or maps of them:
+// types with a MarshalSecret method, as those of
+// github.com/zauberhaus/secrets have.
+func isSecret(t reflect.Type) bool {
+	t = deref(t)
+	if t.Implements(secretMarshaler) || reflect.PointerTo(t).Implements(secretMarshaler) {
+		return true
+	}
+
+	switch t.Kind() {
+	case reflect.Array, reflect.Slice, reflect.Map:
+		el := deref(t.Elem())
+		return el.Implements(secretMarshaler) || reflect.PointerTo(el).Implements(secretMarshaler)
+	default:
+		return false
+	}
+}
 
 // isText says whether values of t are read from text, as a struct can be.
 func isText(t reflect.Type) bool {

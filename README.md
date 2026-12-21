@@ -310,7 +310,7 @@ for _, k := range idx.Keys() {
 
 If you use `config.WithReplacer`, pass the same map to `index.New` or `env.WithReplacer`, so the listed names match the ones `Load` reads. See [`examples/env-list`](./examples/env-list/README.md) for a complete example.
 
-`env.Values` lists them for display: one entry per variable, with `[NAME]` or `[N]` for map keys and list indexes, the config file setting it sets (by the `yaml` tags), and the values of those that are set. A list or map of values has an entry for the whole value (`MY_APP_HOSTS=a,b`) and one for its items (`MY_APP_HOSTS[N]`); a struct, or a list or map of structs, has none of its own, only its fields. It takes the options of `env.Set`, so it reports exactly the variables `Load` applies. `env.WithMask` hides secrets.
+`env.Values` lists them for display: one entry per variable, with `[NAME]` or `[N]` for map keys and list indexes, the config file setting it sets (by the `yaml` tags), and the values of those that are set. A list or map of values has an entry for the whole value (`MY_APP_HOSTS=a,b`) and one for its items (`MY_APP_HOSTS[N]`); a struct, or a list or map of structs, has none of its own, only its fields. It takes the options of `env.Set`, so it reports exactly the variables `Load` applies. Values of secrets, fields of the types of [`github.com/zauberhaus/secrets`](https://github.com/zauberhaus/secrets) (or any type with a `MarshalSecret` method) and lists and maps of them, are always shown as `*****` (`env.Masked`); `env.WithMask` hides other values.
 
 ```go
 vars, err := env.Values(&MyConfig{}, env.WithName("my-app"),
@@ -327,7 +327,7 @@ See [`examples/env-values`](./examples/env-values/README.md) for a complete exam
 
 ## Showing the config
 
-`pkg/view` shows a loaded config as YAML or as a flat list of settings, for a command like `my-app config show`. With `config.WithSources`, `Load` records where each setting comes from, and `view.WithSources` notes it on every value, so nothing about defaults or variables has to be repeated by hand:
+`pkg/view` shows a loaded config as YAML or as a flat list of settings, for a command like `my-app config show`. With `config.WithSources`, `Load` records where each setting comes from, and `view.WithSources` notes it on every value, so nothing about defaults or variables has to be repeated by hand. Secrets of [`github.com/zauberhaus/secrets`](https://github.com/zauberhaus/secrets) show as `*****`, as they marshal; keep a `GuardedSecret` in a pointer field, because only its pointer marshals:
 
 ```go
 import (
