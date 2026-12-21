@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zauberhaus/config/pkg/env"
+	"github.com/zauberhaus/secrets"
 )
 
 type valuesConfig struct {
@@ -115,6 +116,49 @@ func TestValues_Mask(t *testing.T) {
 
 	assert.Equal(t, "0=(set)\n1=env:TOKEN", m["APP_SINKS[N]_TOKEN"].Value)
 	assert.Equal(t, "0=http", m["APP_SINKS[N]_TYPE"].Value)
+}
+
+// Values of secrets are masked, without WithMask and whatever it returns.
+func TestValues_Secrets(t *testing.T) {
+	type config struct {
+		Plain   secrets.PlainSecret[string]
+		Guarded *secrets.GuardedSecret[string]
+		Bytes   secrets.EncryptedSecret[[]byte]
+		Str     *secrets.StringSecret
+		List    []secrets.StringSecret
+		Map     map[string]*secrets.PlainSecret[string]
+		Empty   secrets.PlainSecret[string]
+		Port    int
+	}
+
+	t.Setenv("APP_PLAIN", "p")
+	t.Setenv("APP_GUARDED", "g")
+	t.Setenv("APP_BYTES", "b")
+	t.Setenv("APP_STR", "s")
+	t.Setenv("APP_LIST", "a,b")
+	t.Setenv("APP_MAP[x]", "m")
+	t.Setenv("APP_EMPTY", "")
+	t.Setenv("APP_PORT", "1")
+
+	for name, opts := range map[string][]env.Option{
+		"default":   {env.WithName("app")},
+		"with mask": {env.WithName("app"), env.WithMask(func(setting string, value string) string { return value })},
+	} {
+		t.Run(name, func(t *testing.T) {
+			vars, err := env.Values(&config{}, opts...)
+			require.NoError(t, err)
+			m := byName(vars)
+
+			for _, n := range []string{"APP_PLAIN", "APP_GUARDED", "APP_BYTES", "APP_STR", "APP_LIST"} {
+				assert.Equal(t, env.Masked, m[n].Value, n)
+			}
+
+			assert.Equal(t, "x="+env.Masked, m["APP_MAP[NAME]"].Value)
+			assert.Empty(t, m["APP_EMPTY"].Value)
+			assert.True(t, m["APP_EMPTY"].Set)
+			assert.Equal(t, "1", m["APP_PORT"].Value)
+		})
+	}
 }
 
 func TestValues_NestedIndexes(t *testing.T) {
